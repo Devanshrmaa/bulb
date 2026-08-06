@@ -14,12 +14,13 @@ device API, so IFTTT Applets are the bridge.
 | `movie_mode_havells`  | Havells DigiTap scene          |
 | `movie_mode_wipro`    | Wipro Next Smart Home scene    |
 
-- **200** — both fired: `{ "ok": true, "fired": [...] }`
-- **207** — one fired, one didn't: `{ "ok": false, "failed": [{ "event", "brand", "reason" }] }`
+- **200** — both fired: `{ "ok": true }`
+- **207** — one fired, one didn't: `{ "ok": false, "failed": ["movie_mode_wipro"] }` (the failed event name(s))
 - **500** — `IFTTT_WEBHOOKS_KEY` missing
 
-The UI shows a loading state, a success state, and — on a 207 — names the exact
-brand(s) that failed rather than a generic error.
+The UI shows a loading state, a success state, and — on a 207 — maps the failed
+event name(s) to brand labels so it names the exact brand(s) that failed rather
+than a generic error.
 
 ## Setup
 

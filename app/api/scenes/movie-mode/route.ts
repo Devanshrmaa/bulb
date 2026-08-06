@@ -1,66 +1,45 @@
-import { NextResponse } from "next/server";
+// app/api/scenes/movie-mode/route.ts
+// Fires a "Movie Mode" scene across Havells (DigiTap) and Wipro (Next Smart Home)
+// via IFTTT Webhooks — no direct brand APIs needed.
+//
+// SETUP (do this once, on ifttt.com, before this code does anything):
+// 1. Get your Webhooks key: https://ifttt.com/maker_webhooks -> "Documentation"
+// 2. Create Applet 1: If "Webhooks" event "movie_mode_havells" -> Then "Havells DigiTap" [pick your action]
+// 3. Create Applet 2: If "Webhooks" event "movie_mode_wipro"   -> Then "Wipro Next Smart Home" [pick your action]
+// 4. Add to .env.local:  IFTTT_WEBHOOKS_KEY=your_key_here
 
-// Movie Mode fires two IFTTT Maker Webhooks events in parallel. Neither Havells
-// DigiTap nor Wipro Next Smart Home exposes a public device API, so IFTTT Applets
-// (trigger: Webhooks "Receive a web request", action: the brand's scene) are the
-// bridge. Create one Applet per event name below and they must match exactly.
-const SCENES = [
-  { event: "movie_mode_havells", brand: "Havells DigiTap" },
-  { event: "movie_mode_wipro", brand: "Wipro Next Smart Home" },
-] as const;
+const IFTTT_KEY = process.env.IFTTT_WEBHOOKS_KEY;
 
-// Never run this at build/edge cache time — it performs outbound requests per call.
-export const dynamic = "force-dynamic";
-
-async function fireEvent(event: string, key: string): Promise<void> {
-  const url = `https://maker.ifttt.com/trigger/${event}/with/key/${key}`;
+async function fireIfttt(eventName: string) {
+  const url = `https://maker.ifttt.com/trigger/${eventName}/with/key/${IFTTT_KEY}`;
   const res = await fetch(url, { method: "POST" });
   if (!res.ok) {
-    const body = await res.text().catch(() => "");
-    throw new Error(
-      `IFTTT returned ${res.status} for "${event}"${body ? `: ${body.slice(0, 200)}` : ""}`,
-    );
+    throw new Error(`IFTTT trigger failed for ${eventName}: ${res.status}`);
   }
+  return res.json().catch(() => ({}));
 }
 
 export async function POST() {
-  const key = process.env.IFTTT_WEBHOOKS_KEY;
-  if (!key) {
-    return NextResponse.json(
-      {
-        error:
-          "IFTTT_WEBHOOKS_KEY is not set. Add it to .env.local (see .env.local.example).",
-      },
-      { status: 500 },
-    );
+  if (!IFTTT_KEY) {
+    return Response.json({ error: "Missing IFTTT_WEBHOOKS_KEY" }, { status: 500 });
   }
 
-  // Fire both in parallel; one failing must not prevent the other from firing.
-  const results = await Promise.allSettled(
-    SCENES.map(({ event }) => fireEvent(event, key)),
-  );
+  // Fires both brands in parallel. Using allSettled on purpose — given what
+  // we've seen with Havells/Wipro reliability, one brand failing shouldn't
+  // block the other from firing.
+  const events = ["movie_mode_havells", "movie_mode_wipro"];
+  const results = await Promise.allSettled(events.map(fireIfttt));
 
   const failed = results
-    .map((result, i) => ({ result, ...SCENES[i] }))
-    .filter(({ result }) => result.status === "rejected")
-    .map(({ event, brand, result }) => ({
-      event,
-      brand,
-      reason:
-        result.status === "rejected"
-          ? String(
-              (result.reason as Error)?.message ?? result.reason,
-            )
-          : "",
-    }));
+    .map((r, i) => ({ event: events[i], status: r.status }))
+    .filter((r) => r.status === "rejected");
 
-  if (failed.length === 0) {
-    return NextResponse.json(
-      { ok: true, fired: SCENES.map((s) => s.event) },
-      { status: 200 },
+  if (failed.length > 0) {
+    return Response.json(
+      { ok: false, failed: failed.map((f) => f.event) },
+      { status: 207 } // partial success — some scenes fired, some didn't
     );
   }
 
-  // 207 Multi-Status: at least one webhook fired, at least one did not.
-  return NextResponse.json({ ok: false, failed }, { status: 207 });
+  return Response.json({ ok: true });
 }
