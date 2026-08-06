@@ -3,13 +3,20 @@
 import { useState } from "react";
 import styles from "./movie-mode.module.css";
 
-type Failure = { event: string; brand: string; reason: string };
+// The route's 207 response returns `failed` as an array of IFTTT event names
+// (e.g. ["movie_mode_wipro"]). Map those to human brand labels for the UI.
+const BRAND_LABELS: Record<string, string> = {
+  movie_mode_havells: "Havells DigiTap",
+  movie_mode_wipro: "Wipro Next Smart Home",
+};
+
+const brandLabel = (event: string) => BRAND_LABELS[event] ?? event;
 
 type State =
   | { status: "idle" }
   | { status: "loading" }
   | { status: "success" }
-  | { status: "partial"; failed: Failure[] }
+  | { status: "partial"; failed: string[] }
   | { status: "error"; message: string };
 
 export default function MovieModeButton() {
@@ -71,13 +78,8 @@ export default function MovieModeButton() {
             <>
               These scene(s) didn&apos;t fire:
               <ul className={styles.failList}>
-                {state.failed.map((f) => (
-                  <li key={f.event}>
-                    {f.brand}
-                    {f.reason ? (
-                      <span className={styles.failReason}>{f.reason}</span>
-                    ) : null}
-                  </li>
+                {state.failed.map((event) => (
+                  <li key={event}>{brandLabel(event)}</li>
                 ))}
               </ul>
             </>

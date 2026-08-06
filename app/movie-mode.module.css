@@ -110,9 +110,3 @@
 .failList li {
   margin: 4px 0;
 }
-
-.failReason {
-  display: block;
-  color: var(--muted);
-  font-size: 12px;
-}
