@@ -12,6 +12,7 @@ from unittest import mock
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from screen_sync import window  # noqa: E402
+from screen_sync.server import _LocalServer  # noqa: E402  (no slow host name lookup)
 
 PAGE = b"""<!doctype html><title>start</title><body><input id="box">
 <a id="out" href="https://iot.tuya.com/" target="_blank">out</a><script>
@@ -43,7 +44,7 @@ class RealWindowTests(unittest.TestCase):
             def log_message(self, *_):
                 pass
 
-        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server = _LocalServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)

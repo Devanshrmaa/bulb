@@ -62,8 +62,10 @@ print('bulb:', b['state'], b['method'], '| panel colour:', s['colour'], '| captu
 assert b['state'] == 'live', b
 "
   grep -q "$wait_for" "$log" || { echo "Never logged '$wait_for':"; cat "$log"; exit 1; }
-  curl -sf "http://127.0.0.1:$PORT/" | grep -q "Set up your bulbs"
-  tail -n +"$((mark + 1))" "$BULB_LOG" | grep -q "dp21='music'"
+  # Not "curl | grep -q": grep stops reading at the first match, so curl can fail to
+  # write the rest, and pipefail then fails a test that was fine.
+  grep -q "Set up your bulbs" <<< "$(curl -sf "http://127.0.0.1:$PORT/")"
+  grep -q "dp21='music'" <<< "$(tail -n +"$((mark + 1))" "$BULB_LOG")"
   [ -z "${BEFORE_QUIT:-}" ] || "$BEFORE_QUIT" "$log"
 
   curl -sf -X POST -H 'Content-Type: application/json' -d '{}' "http://127.0.0.1:$PORT/api/quit" >/dev/null

@@ -176,7 +176,7 @@ class PanelWindow:
     def _closed(self) -> None:
         import AppKit
         AppKit.NSApplication.sharedApplication().setActivationPolicy_(AppKit.NSApplicationActivationPolicyAccessory)
-        log.info("Control panel window closed; still in the menu bar")
+        log.info("Control panel window closed")
 
     def _failed(self, reason: str) -> None:
         log.warning("The control panel window could not load: %s", reason)

@@ -9,7 +9,7 @@ import time
 import unittest
 import urllib.error
 import urllib.request
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler
 from unittest import mock
 
 import numpy as np
@@ -24,7 +24,7 @@ from screen_sync.cloud_setup import SetupError, fetch_devices, lights_in  # noqa
 from screen_sync.color import analyse  # noqa: E402
 from screen_sync.config import SyncSettings  # noqa: E402
 from screen_sync.engine import Engine  # noqa: E402
-from screen_sync.server import PanelServer, claim_port  # noqa: E402
+from screen_sync.server import PanelServer, _LocalServer, claim_port  # noqa: E402
 
 
 class FakeScreen:
@@ -252,7 +252,7 @@ class ClaimPortTests(unittest.TestCase):
             def log_message(self, *_):
                 pass
 
-        other = HTTPServer(("127.0.0.1", 0), Other)
+        other = _LocalServer(("127.0.0.1", 0), Other)
         self.addCleanup(other.server_close)
         self.serve(other)
         new = claim_port(self.start, other.server_port)
