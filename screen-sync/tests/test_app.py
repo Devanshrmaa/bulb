@@ -9,6 +9,7 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+from unittest import mock
 
 import numpy as np
 
@@ -157,7 +158,7 @@ class AppTests(unittest.TestCase):
     def test_quit(self):
         status, _ = self.call("/api/quit", {})
         self.assertEqual(status, 200)
-        self.assertTrue(self.quit.is_set())
+        self.assertTrue(self.quit.wait(5))  # the server answers first, then quits
 
 
 class FakeCloud:
@@ -169,6 +170,18 @@ class FakeCloud:
 
     def getdevices(self):
         return FakeCloud.devices
+
+
+class PanelServerStartTests(unittest.TestCase):
+    def test_start_does_no_host_name_lookup(self):
+        # http.server calls socket.getfqdn while binding, which can hang for ~30 s on a Mac.
+        with mock.patch("socket.getfqdn", side_effect=AssertionError("host-name lookup")):
+            server = PanelServer(object(), 0, on_settings_changed=lambda: None, on_quit=lambda: None)
+        try:
+            self.assertTrue(server.url.startswith("http://127.0.0.1:"))
+            self.assertTrue(server.httpd.daemon_threads)
+        finally:
+            server.httpd.server_close()
 
 
 class CloudSetupTests(unittest.TestCase):

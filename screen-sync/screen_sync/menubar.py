@@ -17,11 +17,21 @@ def available() -> bool:
     return rumps is not None
 
 
-def run(engine, panel_url: str | None, data_dir: str, done: threading.Event) -> None:
-    """Block on the macOS main thread until Quit (or done is set elsewhere)."""
-    import rumps
+def run(engine, panel_url: str | None, data_dir: str, done: threading.Event, on_quit=None) -> None:
+    """Show the icon and run the macOS event loop until the app quits.
 
-    from .system import open_folder
+    Quitting goes through macOS's terminate step, which ends the process inside the
+    event loop, so this never returns and code after it never runs. Pass the clean-up
+    (restoring the lights) as on_quit: it runs however the app is quit (our menu, the
+    panel's "Stop & exit", logging out, or "Quit & Reopen" after allowing Screen Recording).
+    """
+    import rumps
+    from rumps import events
+
+    from . import system
+
+    if on_quit is not None:
+        events.before_quit.register(on_quit)  # rumps calls it from applicationWillTerminate:
 
     class MenuBarApp(rumps.App):
         def __init__(self) -> None:
@@ -37,6 +47,7 @@ def run(engine, panel_url: str | None, data_dir: str, done: threading.Event) -> 
                 rumps.MenuItem("Quit Ambient Sync", callback=self.quit),
             ]
             self.menu = items
+            self._shown = False
             self._timer = rumps.Timer(self.tick, 1)
             self._timer.start()
 
@@ -44,6 +55,18 @@ def run(engine, panel_url: str | None, data_dir: str, done: threading.Event) -> 
             if done.is_set():
                 rumps.quit_application()
                 return
+            if not self._shown:
+                self._shown = True
+                log.info("Menu bar icon is up")
+            try:
+                self.refresh()
+            except Exception:
+                log.exception("menu bar update failed")
+
+        def refresh(self) -> None:
+            # A menu-bar app has no windows, so macOS would put it in App Nap and slow
+            # its timers down, making the lights lag behind the screen.
+            system.keep_responsive(engine.syncing)
             snap = engine.snapshot()
             bulbs = snap["bulbs"]
             live = sum(1 for b in bulbs if b["state"] == "live")
@@ -61,13 +84,13 @@ def run(engine, panel_url: str | None, data_dir: str, done: threading.Event) -> 
 
         def toggle(self, _sender) -> None:
             engine.set_syncing(not engine.syncing)
-            self.tick(None)
+            self.refresh()
 
         def open_panel(self, _sender) -> None:
             webbrowser.open(panel_url)
 
         def open_folder(self, _sender) -> None:
-            open_folder(data_dir)
+            system.open_folder(data_dir)
 
         def quit(self, _sender) -> None:
             done.set()

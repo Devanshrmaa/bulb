@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import socketserver
 import threading
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -22,6 +23,17 @@ log = logging.getLogger("screen_sync.server")
 ALLOWED_HOSTS = {"127.0.0.1", "localhost"}
 
 
+class _LocalServer(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def server_bind(self) -> None:
+        # HTTPServer looks up a host name for its address here (socket.getfqdn), which
+        # can hang for half a minute on a Mac with slow DNS, so the panel and menu-bar
+        # icon would be late. We only ever serve 127.0.0.1, so skip the lookup.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
 class PanelServer:
     def __init__(self, engine, port: int, *, on_settings_changed, on_quit, info=None,
                  on_cloud_setup=None, on_open=None, setup_errors=()) -> None:
@@ -33,8 +45,7 @@ class PanelServer:
         self.on_open = on_open
         self.setup_errors = tuple(setup_errors)
         self._setup_lock = threading.Lock()
-        self.httpd = ThreadingHTTPServer(("127.0.0.1", port), self._make_handler())
-        self.httpd.daemon_threads = True
+        self.httpd = _LocalServer(("127.0.0.1", port), self._make_handler())
         self.port = self.httpd.server_address[1]
 
     @property
