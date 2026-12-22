@@ -1,11 +1,24 @@
-# Bulb — Movie Mode
+# Bulb
+
+Two small tools for smart lights at home:
+
+| Tool | What it does | Where |
+| --- | --- | --- |
+| **Ambient Sync** | Your Wipro smart bulb follows the colours on your screen, live: a Mac app (menu bar), plus Windows and Linux | [`screen-sync/`](screen-sync/README.md) |
+| **Movie Mode** | One button fires a Havells + Wipro scene through IFTTT | this Next.js app (below) |
+
+**Start with Ambient Sync →** [screen-sync/README.md](screen-sync/README.md)
+
+---
+
+## Movie Mode
 
 A minimal Next.js (App Router) personal utility. One button fires two IFTTT
 Maker Webhooks events in parallel — one triggers a **Havells DigiTap** scene,
 one triggers a **Wipro Next Smart Home** scene. Neither brand has a public
 device API, so IFTTT Applets are the bridge.
 
-## How it works
+### How it works
 
 `POST /api/scenes/movie-mode` fires both events with `Promise.allSettled`:
 
@@ -22,7 +35,7 @@ The UI shows a loading state, a success state, and — on a 207 — maps the fai
 event name(s) to brand labels so it names the exact brand(s) that failed rather
 than a generic error.
 
-## Setup
+### Setup
 
 1. **Install & set your key**
 
@@ -49,7 +62,7 @@ than a generic error.
    # open http://localhost:3000 and press Movie Mode
    ```
 
-## Test the webhooks directly
+### Test the webhooks directly
 
 Confirm your Applets are wired **before** trusting the UI button.
 

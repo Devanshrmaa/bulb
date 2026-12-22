@@ -1,0 +1,75 @@
+# Builds "Ambient Sync.app" on real Macs and attaches it to the run as a download.
+# Open the repo's Actions tab -> "macOS app" -> latest run -> Artifacts.
+name: macOS app
+
+on:
+  push:
+    paths:
+      - "screen-sync/**"
+      - ".github/workflows/macos-app.yml"
+  pull_request:
+    paths:
+      - "screen-sync/**"
+      - ".github/workflows/macos-app.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-14        # Apple Silicon (M1/M2/M3/M4)
+            arch: arm64
+          - runner: macos-15-intel  # Intel Macs
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        working-directory: screen-sync
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        run: python -m pip install -r requirements.txt -r packaging/macos/requirements-build.txt
+
+      - name: Unit tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Build the app
+        run: |
+          pyinstaller --noconfirm --clean packaging/macos/AmbientSync.spec
+          codesign --force --deep --sign - "dist/Ambient Sync.app"
+
+      - name: Smoke-test the built app
+        env:
+          AMBIENT_SYNC_HOME: ${{ runner.temp }}/ambient-home
+        run: |
+          BIN="dist/Ambient Sync.app/Contents/MacOS/Ambient Sync"
+          "$BIN" --version
+          /usr/libexec/PlistBuddy -c "Print :NSLocalNetworkUsageDescription" "dist/Ambient Sync.app/Contents/Info.plist"
+          "$BIN" --dry-run --no-browser --no-menubar --port 8799 > smoke.log 2>&1 &
+          for i in $(seq 1 40); do curl -sf http://127.0.0.1:8799/api/state -o state.json && break; sleep 1; done
+          cat smoke.log
+          python -c "import json; s=json.load(open('state.json')); print('syncing:', s['syncing'], '| fps:', s['fps'], '| capture error:', s['capture_error'] or 'none')"
+          curl -sf http://127.0.0.1:8799/ | grep -q "Set up your bulbs"
+          curl -sf -X POST -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:8799/api/quit
+          sleep 2
+          grep -q "Bye!" smoke.log
+
+      - name: Zip
+        run: ditto -c -k --keepParent "dist/Ambient Sync.app" "dist/Ambient-Sync-macOS-${{ matrix.arch }}.zip"
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: Ambient-Sync-macOS-${{ matrix.arch }}
+          path: screen-sync/dist/Ambient-Sync-macOS-${{ matrix.arch }}.zip
+          if-no-files-found: error

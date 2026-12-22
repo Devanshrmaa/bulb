@@ -1,0 +1,552 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ambient Sync</title>
+<style>
+  :root {
+    --live: #ffb070;
+    --bg: #0a0a0f;
+    --panel: rgba(255, 255, 255, 0.045);
+    --panel-border: rgba(255, 255, 255, 0.09);
+    --text: #f2f0ec;
+    --muted: #a3a09a;
+    --faint: #6f6c67;
+    --ok: #6fdc9b;
+    --warn: #ffcc66;
+    --bad: #ff7a7a;
+    --radius: 18px;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  /* The whole page glows with the colour your bulbs are showing. */
+  .glow {
+    position: fixed; inset: -20vmax; z-index: 0; pointer-events: none;
+    background: radial-gradient(closest-side at 30% 28%, var(--live), transparent 70%);
+    opacity: .28; filter: blur(40px);
+    transition: background 0.4s linear;
+  }
+  main { position: relative; z-index: 1; max-width: 980px; margin: 0 auto; padding: 28px 20px 60px; }
+
+  header { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 26px; }
+  .brand { display: flex; align-items: center; gap: 12px; margin-right: auto; }
+  .brand-dot { width: 14px; height: 14px; border-radius: 50%; background: var(--live);
+    box-shadow: 0 0 18px var(--live); transition: background .4s linear, box-shadow .4s linear; }
+  h1 { font-size: 22px; font-weight: 600; letter-spacing: -0.01em; margin: 0; }
+  .sub { color: var(--muted); font-size: 13px; }
+
+  .pill { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px;
+    background: var(--panel); border: 1px solid var(--panel-border); font-size: 13px; color: var(--muted); }
+  .pill i { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); display: block; }
+  .pill.on i { background: var(--ok); box-shadow: 0 0 10px var(--ok); }
+
+  button, select, input { font: inherit; color: inherit; }
+  button { cursor: pointer; border: 1px solid var(--panel-border); background: var(--panel);
+    padding: 9px 16px; border-radius: 999px; transition: background .15s, border-color .15s, transform .1s; }
+  button:hover { background: rgba(255,255,255,.09); }
+  button:active { transform: scale(.97); }
+  button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-visible {
+    outline: 2px solid var(--live); outline-offset: 2px; }
+  .primary { background: var(--text); color: #111; border-color: transparent; font-weight: 600; padding: 10px 22px; }
+  .primary:hover { background: #fff; }
+  .primary.paused { background: var(--live); }
+  .ghost { color: var(--muted); }
+
+  .card { background: var(--panel); border: 1px solid var(--panel-border); border-radius: var(--radius);
+    padding: 20px; backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
+  section { margin-top: 18px; }
+  h2 { font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 0 0 14px; }
+
+  .hero { display: grid; grid-template-columns: 260px 1fr; gap: 18px; }
+  .orb-wrap { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; }
+  .orb { width: 190px; height: 190px; border-radius: 50%; background: var(--live);
+    box-shadow: 0 0 60px 6px var(--live), inset 0 -18px 40px rgba(0,0,0,.25), inset 0 14px 30px rgba(255,255,255,.25);
+    transition: background .3s linear, box-shadow .3s linear; }
+  .hex { font: 600 14px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--muted); letter-spacing: .04em; }
+  .areas { display: flex; gap: 6px; }
+  .areas span { width: 18px; height: 18px; border-radius: 50%; border: 1px solid rgba(255,255,255,.2); }
+
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 18px; }
+  .stat b { display: block; font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .stat span { color: var(--muted); font-size: 12px; }
+  .meter { height: 6px; border-radius: 3px; background: rgba(255,255,255,.08); overflow: hidden; margin-top: 8px; }
+  .meter div { height: 100%; width: 0; background: var(--live); transition: width .3s linear, background .3s linear; }
+
+  .presets { display: flex; flex-wrap: wrap; gap: 8px; }
+  .presets button { padding: 8px 14px; font-size: 14px; }
+  .presets button[aria-pressed="true"] { border-color: var(--live); background: rgba(255,255,255,.1); }
+
+  .notice { border-left: 3px solid var(--warn); padding: 10px 14px; background: rgba(255, 204, 102, .07);
+    border-radius: 8px; color: var(--text); font-size: 14px; margin-top: 12px; }
+  .notice.bad { border-color: var(--bad); background: rgba(255, 122, 122, .08); }
+  .notice code { font-size: 13px; }
+
+  .bulbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 12px; }
+  .bulb { padding: 16px; }
+  .bulb-top { display: flex; align-items: center; gap: 10px; }
+  .bulb-swatch { width: 30px; height: 30px; border-radius: 50%; background: #333; flex: none;
+    border: 1px solid rgba(255,255,255,.15); transition: background .3s linear, box-shadow .3s linear; }
+  .bulb-name { font-weight: 600; }
+  .bulb-meta { color: var(--muted); font-size: 12px; }
+  .state { margin-left: auto; font-size: 12px; padding: 3px 9px; border-radius: 999px; background: rgba(255,255,255,.07); color: var(--muted); }
+  .state.live { color: var(--ok); background: rgba(111, 220, 155, .12); }
+  .state.error { color: var(--bad); background: rgba(255, 122, 122, .12); }
+  .state.connecting { color: var(--warn); }
+  .bulb-err { color: var(--bad); font-size: 13px; margin-top: 10px; }
+  .bulb-controls { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; margin-top: 14px; align-items: end; }
+  .bulb-controls label { font-size: 11px; color: var(--muted); display: flex; flex-direction: column; gap: 4px; }
+
+  select { background: rgba(0,0,0,.35); border: 1px solid var(--panel-border); border-radius: 10px; padding: 7px 10px; width: 100%; }
+  .controls { display: grid; grid-template-columns: 1fr 1fr; gap: 18px 28px; }
+  .control label { display: flex; justify-content: space-between; font-size: 14px; margin-bottom: 6px; }
+  .control output { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .control small { display: block; color: var(--faint); font-size: 12px; margin-top: 4px; }
+  input[type=range] { width: 100%; accent-color: var(--live); height: 24px; }
+  .seg { display: flex; background: rgba(0,0,0,.35); border: 1px solid var(--panel-border); border-radius: 12px; padding: 3px; }
+  .seg button { flex: 1; border: none; background: transparent; border-radius: 9px; padding: 7px 10px; color: var(--muted); }
+  .seg button[aria-pressed="true"] { background: rgba(255,255,255,.12); color: var(--text); }
+  .switch { display: flex; align-items: center; gap: 10px; font-size: 14px; cursor: pointer; }
+  .switch input { width: 18px; height: 18px; accent-color: var(--live); }
+
+  details { margin-top: 18px; }
+  summary { cursor: pointer; color: var(--muted); font-size: 14px; }
+  details .controls { margin-top: 16px; }
+
+  .section-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+  .section-head h2 { margin: 0; }
+  .small { padding: 6px 12px; font-size: 13px; }
+  .steps { margin: 0 0 18px; padding-left: 20px; color: var(--muted); font-size: 14px; line-height: 1.7; }
+  .steps b { color: var(--text); font-weight: 600; }
+  a { color: var(--text); }
+  .form { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 18px; }
+  .form label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--muted); }
+  .form input { background: rgba(0,0,0,.35); border: 1px solid var(--panel-border); border-radius: 10px; padding: 9px 11px; }
+  .form .actions { grid-column: 1 / -1; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  .result { font-size: 14px; }
+  .result.ok { color: var(--ok); }
+  .result.bad { color: var(--bad); }
+  .notice button { margin-top: 8px; display: block; padding: 6px 12px; font-size: 13px; }
+  .linklike { background: none; border: none; padding: 0; color: var(--muted); text-decoration: underline; border-radius: 4px; }
+  .linklike:hover { background: none; color: var(--text); }
+
+  footer { margin-top: 28px; color: var(--faint); font-size: 13px; line-height: 1.7; }
+  footer b { color: var(--muted); font-weight: 600; }
+
+  @media (max-width: 720px) {
+    .hero { grid-template-columns: 1fr; }
+    .controls { grid-template-columns: 1fr; }
+    .form { grid-template-columns: 1fr; }
+    .orb { width: 150px; height: 150px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    * { transition: none !important; }
+  }
+</style>
+</head>
+<body>
+<div class="glow" aria-hidden="true"></div>
+<main>
+  <header>
+    <div class="brand">
+      <div class="brand-dot" aria-hidden="true"></div>
+      <div>
+        <h1>Ambient Sync</h1>
+        <div class="sub">Your screen's colours, on your Wipro smart bulbs</div>
+      </div>
+    </div>
+    <span class="pill" id="status" role="status" aria-live="polite"><i></i><span>Starting…</span></span>
+    <button class="primary" id="toggle" type="button">Pause</button>
+    <button class="ghost" id="quit" type="button" title="Restore the bulbs and close the app">Stop &amp; exit</button>
+  </header>
+
+  <div class="card hero">
+    <div class="orb-wrap">
+      <div class="orb" id="orb" aria-hidden="true"></div>
+      <div class="hex" id="hex">—</div>
+      <div class="areas" id="areas" aria-hidden="true"></div>
+    </div>
+    <div>
+      <div class="stats">
+        <div class="stat"><b id="level">0%</b><span>Screen brightness</span><div class="meter"><div id="levelbar"></div></div></div>
+        <div class="stat"><b id="fps">0</b><span>Screen reads / sec</span></div>
+        <div class="stat"><b id="live">0/0</b><span>Bulbs syncing</span></div>
+      </div>
+      <h2>Mood</h2>
+      <div class="presets" id="presets">
+        <button type="button" data-preset="movie" aria-pressed="false">🎬 Movie</button>
+        <button type="button" data-preset="gaming" aria-pressed="false">🎮 Gaming</button>
+        <button type="button" data-preset="chill" aria-pressed="false">🌙 Chill</button>
+        <button type="button" data-preset="party" aria-pressed="false">🎉 Party</button>
+      </div>
+      <div id="notices"></div>
+    </div>
+  </div>
+
+  <section>
+    <div class="section-head">
+      <h2>Bulbs</h2>
+      <button type="button" class="small" id="setup-toggle" aria-controls="setup" aria-expanded="false">Set up bulbs</button>
+    </div>
+    <div class="bulbs" id="bulbs"></div>
+  </section>
+
+  <section class="card" id="setup" hidden>
+    <h2>Set up your bulbs</h2>
+    <ol class="steps">
+      <li>Remove the bulb from the Wipro app, then add it in the free <b>Smart Life</b> app (same Wi-Fi as this computer).</li>
+      <li>Sign up at <a href="https://iot.tuya.com" target="_blank" rel="noopener noreferrer">iot.tuya.com</a> and create a <b>Cloud project</b> (industry: Smart Home). Choose the data center for your country, e.g. <b>India</b>.</li>
+      <li>In the project open <b>Devices → Link App Account</b> and scan the QR code from Smart Life (<b>Me</b> tab → scan icon).</li>
+      <li>Copy the project's <b>Access ID</b> and <b>Access Secret</b> from its Overview page into the form below.</li>
+    </ol>
+    <form class="form" id="setup-form" autocomplete="off">
+      <label>Data center<select name="region" id="region"></select></label>
+      <label>Device ID of one bulb (optional)<input name="device_id" placeholder="Only if no bulbs are found"></label>
+      <label>Access ID / Client ID<input name="api_key" required spellcheck="false"></label>
+      <label>Access Secret / Client Secret<input name="api_secret" type="password" required spellcheck="false"></label>
+      <div class="actions">
+        <button class="primary" type="submit" id="setup-go">Find my bulbs</button>
+        <span class="result" id="setup-result" role="status" aria-live="polite"></span>
+      </div>
+    </form>
+    <p class="sub" style="margin:14px 0 0">Your secret is only used to download your bulbs' keys. It is never saved. The keys stay on this computer.</p>
+  </section>
+
+  <section class="card">
+    <h2>Look &amp; feel</h2>
+    <div class="controls">
+      <div class="control">
+        <label>Colour style</label>
+        <div class="seg" id="style" role="group" aria-label="Colour style">
+          <button type="button" data-value="vivid" aria-pressed="true">Vivid</button>
+          <button type="button" data-value="natural" aria-pressed="false">Natural</button>
+        </div>
+        <small>Vivid follows the strongest colour on screen. Natural blends everything.</small>
+      </div>
+      <div class="control">
+        <label for="area">Part of the screen</label>
+        <select id="area" data-setting="area">
+          <option value="full">Whole screen</option>
+          <option value="edges">Edges (TV backlight feel)</option>
+          <option value="center">Centre</option>
+          <option value="left">Left side</option>
+          <option value="right">Right side</option>
+          <option value="top">Top</option>
+          <option value="bottom">Bottom</option>
+        </select>
+        <small>Each bulb can override this, e.g. one bulb left, one right.</small>
+      </div>
+      <div class="control">
+        <label for="saturation_boost">Colour richness <output data-for="saturation_boost"></output></label>
+        <input type="range" id="saturation_boost" data-setting="saturation_boost" min="0.5" max="2.5" step="0.05">
+      </div>
+      <div class="control">
+        <label for="smoothness">Smoothness <output data-for="smoothness"></output></label>
+        <input type="range" id="smoothness" data-setting="smoothness" min="0" max="1" step="0.01">
+        <small>Low = snappy, high = slow dreamy fades.</small>
+      </div>
+      <div class="control">
+        <label for="max_brightness">Max brightness <output data-for="max_brightness"></output></label>
+        <input type="range" id="max_brightness" data-setting="max_brightness" min="0.02" max="1" step="0.01">
+      </div>
+      <div class="control">
+        <label for="follow_brightness">Follow screen brightness <output data-for="follow_brightness"></output></label>
+        <input type="range" id="follow_brightness" data-setting="follow_brightness" min="0" max="1" step="0.01">
+        <small>0% keeps the bulb at max brightness. 100% dims it in dark scenes.</small>
+      </div>
+      <div class="control">
+        <label for="min_brightness">Dark-scene glow <output data-for="min_brightness"></output></label>
+        <input type="range" id="min_brightness" data-setting="min_brightness" min="0.01" max="0.5" step="0.01">
+      </div>
+      <div class="control">
+        <label class="switch" for="warm_greys">
+          <span>Warm white for grey scenes<small>Documents and black-and-white scenes get a cosy warm glow, not cold blue-white.</small></span>
+          <input type="checkbox" id="warm_greys" data-setting="warm_greys">
+        </label>
+      </div>
+    </div>
+
+    <details>
+      <summary>Advanced</summary>
+      <div class="controls">
+        <div class="control">
+          <label for="updates_per_second">Bulb updates per second <output data-for="updates_per_second"></output></label>
+          <input type="range" id="updates_per_second" data-setting="updates_per_second" min="1" max="15" step="0.5">
+          <small>Most bulbs are happy at 5–10. Lower it if a bulb lags or drops off.</small>
+        </div>
+        <div class="control">
+          <label for="capture_fps">Screen reads per second <output data-for="capture_fps"></output></label>
+          <input type="range" id="capture_fps" data-setting="capture_fps" min="5" max="60" step="1">
+        </div>
+        <div class="control">
+          <label>Bulb transition</label>
+          <div class="seg" id="transition" role="group" aria-label="Bulb transition">
+            <button type="button" data-value="fade" aria-pressed="true">Fade</button>
+            <button type="button" data-value="jump" aria-pressed="false">Jump</button>
+          </div>
+          <small>Used in music mode. Fade glides on the bulb itself.</small>
+        </div>
+        <div class="control">
+          <label for="monitor">Screen</label>
+          <select id="monitor" data-setting="monitor"></select>
+        </div>
+        <div class="control">
+          <label for="black_level">Ignore pixels darker than <output data-for="black_level"></output></label>
+          <input type="range" id="black_level" data-setting="black_level" min="0" max="0.3" step="0.01">
+          <small>Skips black letterbox bars and dark UI.</small>
+        </div>
+      </div>
+    </details>
+  </section>
+
+  <footer>
+    <b>Tips:</b> Put the bulb behind or beside your screen, not in front of you, for the best glow.
+    If a streaming app shows black in the preview, it blocks screen capture: turn off
+    <b>hardware acceleration</b> in your browser, or play the video in an app like VLC.
+    Changes save automatically.
+    <br><button type="button" class="linklike" data-open="folder">Open settings folder</button>
+    <span id="datadir"></span>
+  </footer>
+</main>
+
+<script>
+(() => {
+  const $ = (sel, el = document) => el.querySelector(sel);
+  const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
+  const root = document.documentElement;
+  let state = null;
+  let pending = {};
+  let sendTimer = null;
+
+  const PRESETS = {
+    movie:  { style: "vivid",   area: "edges", smoothness: 0.6,  saturation_boost: 1.25, follow_brightness: 0.85, max_brightness: 1.0, min_brightness: 0.03, updates_per_second: 6,  transition: "fade" },
+    gaming: { style: "vivid",   area: "full",  smoothness: 0.2,  saturation_boost: 1.35, follow_brightness: 0.6,  max_brightness: 1.0, min_brightness: 0.05, updates_per_second: 10, transition: "jump" },
+    chill:  { style: "natural", area: "full",  smoothness: 0.85, saturation_boost: 1.1,  follow_brightness: 0.5,  max_brightness: 0.6, min_brightness: 0.08, updates_per_second: 4,  transition: "fade" },
+    party:  { style: "vivid",   area: "full",  smoothness: 0.1,  saturation_boost: 1.7,  follow_brightness: 0.9,  max_brightness: 1.0, min_brightness: 0.02, updates_per_second: 12, transition: "jump" },
+  };
+
+  const AREA_NAMES = { full: "Whole screen", edges: "Edges", center: "Centre", left: "Left", right: "Right", top: "Top", bottom: "Bottom" };
+  const METHOD_NAMES = { auto: "Auto", music: "Music mode", colour: "Colour mode" };
+  const STATE_NAMES = { idle: "Idle", connecting: "Connecting…", ready: "Connected", live: "Syncing", error: "Problem", stopped: "Stopped" };
+
+  const fmt = {
+    saturation_boost: v => "×" + Number(v).toFixed(2),
+    updates_per_second: v => Number(v).toFixed(1) + "/s",
+    capture_fps: v => Math.round(v) + "/s",
+  };
+  const pct = v => Math.round(v * 100) + "%";
+
+  async function api(path, body) {
+    const res = await fetch(path, body === undefined ? {} : {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || res.statusText);
+    return data;
+  }
+
+  function queueSettings(values) {
+    Object.assign(pending, values);
+    clearTimeout(sendTimer);
+    sendTimer = setTimeout(async () => {
+      const body = pending; pending = {};
+      try { render(await api("/api/settings", body)); } catch (e) { console.error(e); }
+    }, 120);
+  }
+
+  // ---------------------------------------------------------------- inputs
+  $$("[data-setting]").forEach(el => {
+    const key = el.dataset.setting;
+    const evt = el.type === "range" ? "input" : "change";
+    el.addEventListener(evt, () => {
+      let v = el.type === "checkbox" ? el.checked : el.value;
+      if (el.type === "range" || key === "monitor") v = Number(v);
+      const out = $(`output[data-for="${key}"]`);
+      if (out) out.textContent = (fmt[key] || pct)(v);
+      queueSettings({ [key]: v });
+    });
+  });
+  $$(".seg").forEach(seg => seg.addEventListener("click", e => {
+    const b = e.target.closest("button"); if (!b) return;
+    $$("button", seg).forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+    queueSettings({ [seg.id]: b.dataset.value });
+  }));
+  $("#presets").addEventListener("click", e => {
+    const b = e.target.closest("button"); if (!b) return;
+    queueSettings(PRESETS[b.dataset.preset]);
+  });
+  $("#toggle").addEventListener("click", async () => {
+    if (!state) return;
+    render(await api("/api/sync", { on: !state.syncing }));
+  });
+  $("#quit").addEventListener("click", async () => {
+    if (!confirm("Restore your bulbs and close Ambient Sync?")) return;
+    try { await api("/api/quit", {}); } catch (e) {}
+    document.body.innerHTML = '<main><div class="card" style="margin-top:40px">Ambient Sync has stopped and your bulbs are back to normal. You can close this tab.</div></main>';
+  });
+
+  const setupCard = $("#setup");
+  let setupAuto = true;  // open the setup card by itself until the user toggles it
+  function showSetup(open) {
+    setupCard.hidden = !open;
+    $("#setup-toggle").setAttribute("aria-expanded", String(open));
+  }
+  $("#setup-toggle").addEventListener("click", () => {
+    setupAuto = false;
+    showSetup(setupCard.hidden);
+    if (!setupCard.hidden) setupCard.scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+  $("#setup-form").addEventListener("submit", async e => {
+    e.preventDefault();
+    const form = e.target, out = $("#setup-result"), go = $("#setup-go");
+    const body = Object.fromEntries(new FormData(form).entries());
+    go.disabled = true; out.className = "result"; out.textContent = "Talking to Tuya cloud…";
+    try {
+      const data = await api("/api/setup/cloud", body);
+      form.api_secret.value = "";
+      out.className = "result ok";
+      out.textContent = `Found ${data.found.length} light(s): ${data.found.join(", ")}. Connecting…` + (data.note ? " " + data.note : "");
+      setupAuto = false;
+      render(data);
+    } catch (err) {
+      out.className = "result bad"; out.textContent = err.message;
+    } finally { go.disabled = false; }
+  });
+  document.addEventListener("click", e => {
+    const b = e.target.closest("[data-open]"); if (!b) return;
+    api("/api/open", { what: b.dataset.open }).catch(err => alert(err.message));
+  });
+
+  // ---------------------------------------------------------------- render
+  function setIfIdle(el, value) {
+    if (document.activeElement === el) return;   // don't fight the user's drag
+    if (el.type === "checkbox") el.checked = !!value; else el.value = value;
+  }
+
+  function matchesPreset(s, p) {
+    return Object.entries(p).every(([k, v]) => typeof v === "number" ? Math.abs(s[k] - v) < 1e-6 : s[k] === v);
+  }
+
+  function renderBulb(b) {
+    let card = document.getElementById("bulb-" + b.id);
+    if (!card) {
+      card = document.createElement("div");
+      card.className = "card bulb";
+      card.id = "bulb-" + b.id;
+      card.innerHTML = `
+        <div class="bulb-top">
+          <div class="bulb-swatch"></div>
+          <div><div class="bulb-name"></div><div class="bulb-meta"></div></div>
+          <span class="state"></span>
+        </div>
+        <div class="bulb-err" hidden></div>
+        <div class="bulb-controls">
+          <label>Screen area<select data-k="area"></select></label>
+          <label>Control<select data-k="method"></select></label>
+          <button type="button" data-k="test" title="Flash red, green, blue">Test</button>
+        </div>`;
+      const areaSel = $('[data-k="area"]', card);
+      areaSel.innerHTML = '<option value="">Main setting</option>' +
+        state.choices.areas.map(a => `<option value="${a}">${AREA_NAMES[a] || a}</option>`).join("");
+      const methodSel = $('[data-k="method"]', card);
+      methodSel.innerHTML = state.choices.methods.map(m => `<option value="${m}">${METHOD_NAMES[m] || m}</option>`).join("");
+      areaSel.addEventListener("change", async () => render(await api(`/api/bulbs/${encodeURIComponent(b.id)}`, { area: areaSel.value || null })));
+      methodSel.addEventListener("change", async () => render(await api(`/api/bulbs/${encodeURIComponent(b.id)}`, { method: methodSel.value })));
+      $('[data-k="test"]', card).addEventListener("click", () => api(`/api/bulbs/${encodeURIComponent(b.id)}/test`, {}));
+      $("#bulbs").appendChild(card);
+    }
+    $(".bulb-name", card).textContent = b.name;
+    const meta = [b.address && b.address !== "Auto" ? b.address : "finding on network…"];
+    if (b.method) meta.push(METHOD_NAMES[b.method] || b.method);
+    if (b.state === "live") meta.push(b.rate + " updates/s");
+    $(".bulb-meta", card).textContent = meta.join(" · ");
+    const st = $(".state", card);
+    st.textContent = STATE_NAMES[b.state] || b.state;
+    st.className = "state " + b.state;
+    const sw = $(".bulb-swatch", card);
+    sw.style.background = b.colour || "#333";
+    sw.style.boxShadow = b.colour && b.state === "live" ? `0 0 16px ${b.colour}` : "none";
+    const err = $(".bulb-err", card);
+    err.hidden = !b.error;
+    err.textContent = b.error || "";
+    setIfIdle($('[data-k="area"]', card), b.area || "");
+    setIfIdle($('[data-k="method"]', card), b.configured_method || "auto");
+  }
+
+  function render(s) {
+    state = s;
+    const live = s.colour || "#ffb070";
+    root.style.setProperty("--live", live);
+    $("#orb").setAttribute("aria-label", "Current colour " + live);
+    $("#hex").textContent = live.toUpperCase();
+    $("#areas").innerHTML = Object.keys(s.colours).length > 1
+      ? Object.entries(s.colours).map(([a, c]) => `<span title="${AREA_NAMES[a] || a}" style="background:${c}"></span>`).join("") : "";
+
+    const pill = $("#status");
+    pill.classList.toggle("on", s.syncing);
+    $("span", pill).textContent = s.syncing ? (s.bulbs.length ? "Syncing" : "Preview only") : "Paused";
+    const t = $("#toggle");
+    t.textContent = s.syncing ? "Pause" : "Start";
+    t.classList.toggle("paused", !s.syncing);
+
+    $("#level").textContent = pct(s.screen_level);
+    $("#levelbar").style.width = pct(Math.min(1, s.screen_level));
+    $("#fps").textContent = Math.round(s.fps);
+    $("#live").textContent = s.bulbs.filter(b => b.state === "live").length + "/" + s.bulbs.length;
+
+    const set = s.settings;
+    $$("[data-setting]").forEach(el => {
+      const key = el.dataset.setting;
+      if (key === "monitor") return;
+      setIfIdle(el, set[key]);
+      const out = $(`output[data-for="${key}"]`);
+      if (out && document.activeElement !== el) out.textContent = (fmt[key] || pct)(set[key]);
+    });
+    ["style", "transition"].forEach(id => $$(`#${id} button`).forEach(b => b.setAttribute("aria-pressed", String(b.dataset.value === set[id]))));
+    $$("#presets button").forEach(b => b.setAttribute("aria-pressed", String(matchesPreset(set, PRESETS[b.dataset.preset]))));
+
+    const mon = $("#monitor");
+    const opts = s.monitors.map(m => `<option value="${m.index}">${m.index === 0 ? "All screens" : "Screen " + m.index} (${m.width}×${m.height})</option>`).join("");
+    if (mon.dataset.opts !== opts) { mon.innerHTML = opts; mon.dataset.opts = opts; }
+    setIfIdle(mon, set.monitor);
+
+    const notices = [];
+    if (s.screen_permission === false) notices.push(`<div class="notice bad"><b>macOS is hiding your screen.</b> Turn on Ambient Sync in System Settings → Privacy &amp; Security → <b>Screen Recording</b>, then quit and reopen the app.<button type="button" data-open="screen-recording">Open Screen Recording settings</button></div>`);
+    if (s.capture_error) notices.push(`<div class="notice bad">${escapeHtml(s.capture_error)}</div>`);
+    if (!s.bulbs.length && !s.dry_run) notices.push(`<div class="notice">No bulbs set up yet, so this is a <b>preview only</b>. Use <b>Set up bulbs</b> below to add your Wipro bulb.</div>`);
+    const html = notices.join("");
+    if ($("#notices").dataset.html !== html) { $("#notices").innerHTML = html; $("#notices").dataset.html = html; }
+
+    const ids = new Set(s.bulbs.map(b => "bulb-" + b.id));
+    $$("#bulbs > .bulb").forEach(card => { if (!ids.has(card.id)) card.remove(); });
+    s.bulbs.forEach(renderBulb);
+
+    const region = $("#region");
+    if (s.regions && !region.options.length) {
+      region.innerHTML = Object.entries(s.regions).map(([k, v]) => `<option value="${k}">${escapeHtml(v)}</option>`).join("");
+    }
+    if (setupAuto) showSetup(!s.bulbs.length && !s.dry_run);
+    if (s.data_dir) $("#datadir").textContent = "(" + s.data_dir + ")";
+  }
+
+  function escapeHtml(t) {
+    return String(t).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  }
+
+  async function poll() {
+    try { render(await api("/api/state")); }
+    catch (e) { $("span", $("#status")).textContent = "Not running"; $("#status").classList.remove("on"); }
+    setTimeout(poll, document.hidden ? 2000 : 300);
+  }
+  poll();
+})();
+</script>
+</body>
+</html>

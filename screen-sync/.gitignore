@@ -1,0 +1,18 @@
+# Your bulb keys and personal settings: never commit these.
+config.json
+devices.json
+tinytuya.json
+tuya-raw.json
+snapshot.json
+settings.json
+settings.json.tmp
+
+.venv/
+__pycache__/
+*.pyc
+
+# macOS app build output
+build/
+dist/
+.build-venv/
+ambient-sync.log*
