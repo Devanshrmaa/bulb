@@ -1,7 +1,10 @@
 """The engine + control panel API, with a fake screen, the fake bulb and a mocked Tuya cloud."""
 
+import io
 import json
 import os
+import socket
+import struct
 import sys
 import tempfile
 import threading
@@ -208,6 +211,24 @@ class PanelServerStartTests(unittest.TestCase):
             self.assertTrue(server.httpd.daemon_threads)
         finally:
             server.httpd.server_close()
+
+
+class DroppedConnectionTests(unittest.TestCase):
+    def test_says_nothing_when_the_window_drops_a_connection(self):
+        """WebKit opens spare connections and drops them. That isn't an error worth a traceback."""
+        server = PanelServer(mock.Mock(snapshot=dict), 0, on_settings_changed=lambda: None, on_quit=lambda: None)
+        self.addCleanup(server.httpd.server_close)
+        seen = threading.Event()
+        shutdown_request = server.httpd.shutdown_request
+        with mock.patch.object(server.httpd, "shutdown_request", lambda r: (shutdown_request(r), seen.set())), \
+                mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            with socket.create_connection(("127.0.0.1", server.port)) as conn:
+                conn.sendall(b"GET /")
+                threading.Thread(target=server.httpd.handle_request, daemon=True).start()
+                time.sleep(0.2)
+                conn.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))  # close with a reset
+            self.assertTrue(seen.wait(5))
+        self.assertEqual(err.getvalue(), "")
 
 
 class ClaimPortTests(unittest.TestCase):

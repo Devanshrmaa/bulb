@@ -11,6 +11,7 @@ import http.client
 import json
 import logging
 import socketserver
+import sys
 import threading
 import time
 from http import HTTPStatus
@@ -34,6 +35,10 @@ class _LocalServer(ThreadingHTTPServer):
         # icon would be late. We only ever serve 127.0.0.1, so skip the lookup.
         socketserver.TCPServer.server_bind(self)
         self.server_name, self.server_port = self.server_address[:2]
+
+    def handle_error(self, request, client_address) -> None:
+        if not isinstance(sys.exc_info()[1], ConnectionError):  # the window may drop a connection at any time
+            super().handle_error(request, client_address)
 
 
 def ask_to_quit(port: int) -> bool:
