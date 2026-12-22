@@ -28,12 +28,11 @@ to how it was.
 
 **Download the ready-made app** (built by GitHub Actions on real Macs):
 
-1. Open this repo on GitHub, then **Actions → macOS app →** the latest green run.
-2. Under **Artifacts**, download `Ambient-Sync-macOS-arm64` (Apple Silicon:
-   M1/M2/M3/M4) or `Ambient-Sync-macOS-x86_64` (Intel Macs). Unzip it.
-   The Intel one also runs on Apple Silicon (macOS offers to install Rosetta the
-   first time), so use it if the arm64 download is missing: GitHub sometimes
-   runs out of Apple Silicon Macs to build on.
+1. Open this repo on GitHub, then **Actions → macOS app →** the latest run whose
+   **Build** job is green. (*Test on Apple Silicon* is sometimes cancelled because
+   GitHub has no such Mac free.)
+2. Under **Artifacts**, download `Ambient-Sync-macOS` and unzip it. It's one app for
+   both Apple Silicon (M1 and later) and Intel Macs.
 3. Drag **Ambient Sync.app** into **Applications**.
 4. The first time you open it, macOS says it can't verify the developer, because
    the app isn't notarised by Apple. Go to **System Settings → Privacy &

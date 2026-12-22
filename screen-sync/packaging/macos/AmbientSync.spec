@@ -27,6 +27,7 @@ exe = EXE(
     name="Ambient Sync",
     console=False,
     argv_emulation=False,
+    target_arch=os.environ.get("TARGET_ARCH"),  # not set: this Mac's own chip
     codesign_identity=None,
     entitlements_file=None,
 )

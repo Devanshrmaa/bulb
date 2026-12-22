@@ -1,4 +1,4 @@
-# Builds "Ambient Sync.app" on real Macs and attaches it to the run as a download.
+# Builds "Ambient Sync.app" on a real Mac and attaches it to the run as a download.
 # Open the repo's Actions tab -> "macOS app" -> latest run -> Artifacts.
 name: macOS app
 
@@ -16,21 +16,65 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    working-directory: screen-sync
+
 jobs:
   build:
-    name: Build (${{ matrix.arch }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: macos-latest    # Apple Silicon (M1/M2/M3/M4)
-            arch: arm64
-          - runner: macos-15-intel  # Intel Macs
-            arch: x86_64
-    runs-on: ${{ matrix.runner }}
-    defaults:
-      run:
-        working-directory: screen-sync
+    name: Build
+    # GitHub often has no Apple Silicon Mac free. An Intel one can build for both.
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        run: |
+          packaging/macos/install-deps.sh python -r packaging/macos/requirements-build.txt
+          packaging/macos/universal-deps.sh python
+
+      - name: Unit tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Build the app
+        env:
+          TARGET_ARCH: universal2
+        run: |
+          pyinstaller --noconfirm --clean packaging/macos/AmbientSync.spec
+          codesign --force --deep --sign - "dist/Ambient Sync.app"
+          lipo -archs "dist/Ambient Sync.app/Contents/MacOS/Ambient Sync"
+
+      - name: Smoke-test the built app (talks to a fake bulb)
+        env:
+          SCREENSHOT: ${{ github.workspace }}/screen-sync/dist/window.png
+        run: |
+          /usr/libexec/PlistBuddy -c "Print :NSLocalNetworkUsageDescription" "dist/Ambient Sync.app/Contents/Info.plist"
+          packaging/smoke_test.sh "dist/Ambient Sync.app/Contents/MacOS/Ambient Sync"
+
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: window-screenshot-intel
+          path: screen-sync/dist/window.png
+          if-no-files-found: ignore
+
+      - name: Zip
+        run: ditto -c -k --keepParent "dist/Ambient Sync.app" dist/Ambient-Sync-macOS.zip
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: Ambient-Sync-macOS
+          path: screen-sync/dist/Ambient-Sync-macOS.zip
+          if-no-files-found: error
+
+  apple-silicon:
+    name: Test on Apple Silicon
+    needs: build
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v5
 
@@ -44,30 +88,21 @@ jobs:
       - name: Unit tests
         run: python -m unittest discover -s tests -v
 
-      - name: Build the app
-        run: |
-          pyinstaller --noconfirm --clean packaging/macos/AmbientSync.spec
-          codesign --force --deep --sign - "dist/Ambient Sync.app"
+      - uses: actions/download-artifact@v5
+        with:
+          name: Ambient-Sync-macOS
+          path: screen-sync/dist
 
-      - name: Smoke-test the built app (talks to a fake bulb)
+      - name: Smoke-test the same app here (talks to a fake bulb)
         env:
           SCREENSHOT: ${{ github.workspace }}/screen-sync/dist/window.png
         run: |
-          /usr/libexec/PlistBuddy -c "Print :NSLocalNetworkUsageDescription" "dist/Ambient Sync.app/Contents/Info.plist"
+          ditto -x -k dist/Ambient-Sync-macOS.zip dist
           packaging/smoke_test.sh "dist/Ambient Sync.app/Contents/MacOS/Ambient Sync"
 
       - uses: actions/upload-artifact@v5
         if: always()
         with:
-          name: window-screenshot-${{ matrix.arch }}
+          name: window-screenshot-apple-silicon
           path: screen-sync/dist/window.png
           if-no-files-found: ignore
-
-      - name: Zip
-        run: ditto -c -k --keepParent "dist/Ambient Sync.app" "dist/Ambient-Sync-macOS-${{ matrix.arch }}.zip"
-
-      - uses: actions/upload-artifact@v5
-        with:
-          name: Ambient-Sync-macOS-${{ matrix.arch }}
-          path: screen-sync/dist/Ambient-Sync-macOS-${{ matrix.arch }}.zip
-          if-no-files-found: error
