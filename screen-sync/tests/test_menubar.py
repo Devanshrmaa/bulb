@@ -9,7 +9,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from screen_sync import system  # noqa: E402
+from screen_sync import system, window  # noqa: E402
 from screen_sync.__main__ import _once  # noqa: E402
 
 
@@ -132,6 +132,72 @@ class MenuBarTests(unittest.TestCase):
             menubar.run(engine, None, "/tmp", threading.Event())
         self.assertEqual(calls, [True, False, True])
         self.assertIn("Menu bar icon is up", "\n".join(logs.output))
+
+
+class ControlPanelTests(unittest.TestCase):
+    """The Mac app shows the panel in its own window, and uses the browser only if it can't."""
+
+    URL = "http://127.0.0.1:8765/"
+
+    def setUp(self):
+        self.rumps = make_fake_rumps()
+        self.rumps.on_run = lambda app: None
+        self.windows, self.browser = [], []
+        test = self
+
+        class FakeWindow:
+            fail = False
+
+            def __init__(self, url, on_fail=None):
+                self.url, self.on_fail, self.shown = url, on_fail, 0
+                test.windows.append(self)
+
+            def show(self):
+                if self.fail:
+                    raise RuntimeError("no window server")
+                self.shown += 1
+
+        self.FakeWindow = FakeWindow
+        for p in (mock.patch.dict(sys.modules, {"rumps": self.rumps}),
+                  mock.patch.object(window, "PanelWindow", FakeWindow),
+                  mock.patch.object(window, "available", lambda: True),
+                  mock.patch("webbrowser.open", self.browser.append)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def run_app(self, **kwargs):
+        from screen_sync import menubar
+        menubar.run(FakeEngine(), self.URL, "/tmp", threading.Event(), **kwargs)
+
+    def click_open(self):
+        item = next(i for i in self.rumps.app.menu if i is not None and i.title.startswith("Open Control Panel"))
+        item.callback(item)
+
+    def test_opens_its_own_window_at_launch_and_from_the_menu(self):
+        self.run_app(open_panel=True)
+        self.assertEqual([(w.url, w.shown) for w in self.windows], [(self.URL, 1)])
+        self.click_open()
+        self.assertEqual([w.shown for w in self.windows], [2])  # the same window, not another
+        self.assertEqual(self.browser, [])
+
+    def test_stays_closed_at_launch_when_asked(self):
+        self.run_app(open_panel=False)
+        self.assertEqual([w.shown for w in self.windows], [0])
+        self.assertEqual(self.browser, [])
+
+    def test_browser_is_the_fallback(self):
+        with mock.patch.object(window, "available", lambda: False):
+            self.run_app(open_panel=True)
+        self.assertEqual((self.windows, self.browser), ([], [self.URL]))
+
+        self.browser.clear()
+        with mock.patch.object(self.FakeWindow, "fail", True), self.assertLogs("screen_sync.menubar", "ERROR"):
+            self.run_app(open_panel=True)
+        self.assertEqual(self.browser, [self.URL])
+
+        self.browser.clear()
+        self.windows[-1].on_fail()  # the window opened but its page didn't load
+        self.assertEqual(self.browser, [self.URL])
 
 
 class FakeProcessInfo:

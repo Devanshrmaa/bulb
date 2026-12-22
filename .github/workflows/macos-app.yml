@@ -50,9 +50,18 @@ jobs:
           codesign --force --deep --sign - "dist/Ambient Sync.app"
 
       - name: Smoke-test the built app (talks to a fake bulb)
+        env:
+          SCREENSHOT: ${{ github.workspace }}/screen-sync/dist/window.png
         run: |
           /usr/libexec/PlistBuddy -c "Print :NSLocalNetworkUsageDescription" "dist/Ambient Sync.app/Contents/Info.plist"
           packaging/smoke_test.sh "dist/Ambient Sync.app/Contents/MacOS/Ambient Sync"
+
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: window-screenshot-${{ matrix.arch }}
+          path: screen-sync/dist/window.png
+          if-no-files-found: ignore
 
       - name: Zip
         run: ditto -c -k --keepParent "dist/Ambient Sync.app" "dist/Ambient-Sync-macOS-${{ matrix.arch }}.zip"

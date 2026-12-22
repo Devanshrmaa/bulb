@@ -389,7 +389,7 @@
   $("#quit").addEventListener("click", async () => {
     if (!confirm("Restore your bulbs and close Ambient Sync?")) return;
     try { await api("/api/quit", {}); } catch (e) {}
-    document.body.innerHTML = '<main><div class="card" style="margin-top:40px">Ambient Sync has stopped and your bulbs are back to normal. You can close this tab.</div></main>';
+    document.body.innerHTML = '<main><div class="card" style="margin-top:40px">Ambient Sync has stopped and your bulbs are back to normal. You can close this window.</div></main>';
   });
 
   const setupCard = $("#setup");

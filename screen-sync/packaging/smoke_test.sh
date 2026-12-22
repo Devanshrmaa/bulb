@@ -3,8 +3,10 @@
 #   packaging/smoke_test.sh "dist/Ambient Sync.app/Contents/MacOS/Ambient Sync"
 # Checks: it starts, serves the panel, connects to a bulb over the real Tuya
 # protocol (so the bundled encryption works), streams colours, and restores
-# the bulb when told to quit. On macOS it does it all again with the menu-bar
-# icon on, where quitting ends the process inside macOS's terminate step.
+# the bulb when told to quit. On macOS it does it all again as the user gets it:
+# with the menu-bar icon and the control panel in its own window, where quitting
+# ends the process inside macOS's terminate step. Set SCREENSHOT to a .png path
+# to save a picture of that window.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -37,7 +39,7 @@ run_app() {
   local mark rc=0 t0 panel_after=
   mark=$(wc -l < "$BULB_LOG")
   t0=$(date +%s)
-  "$BIN" --no-browser --port "$PORT" "$@" > "$log" 2>&1 &
+  "$BIN" --port "$PORT" "$@" > "$log" 2>&1 &
   APP_PID=$!
   for _ in $(seq 1 90); do
     if [ -z "$panel_after" ] && state >/dev/null 2>&1; then panel_after=$(( $(date +%s) - t0 )); fi
@@ -61,6 +63,7 @@ assert b['state'] == 'live', b
   grep -q "$wait_for" "$log" || { echo "Never logged '$wait_for':"; cat "$log"; exit 1; }
   curl -sf "http://127.0.0.1:$PORT/" | grep -q "Set up your bulbs"
   tail -n +"$((mark + 1))" "$BULB_LOG" | grep -q "dp21='music'"
+  [ -z "${BEFORE_QUIT:-}" ] || "$BEFORE_QUIT" "$log"
 
   curl -sf -X POST -H 'Content-Type: application/json' -d '{}' "http://127.0.0.1:$PORT/api/quit" >/dev/null
   for _ in $(seq 1 30); do kill -0 "$APP_PID" 2>/dev/null || break; sleep 0.5; done
@@ -74,9 +77,21 @@ assert b['state'] == 'live', b
 }
 
 echo "--- without the menu-bar icon"
-run_app "$HOME_DIR/app.log" "Control panel:" --no-menubar
+run_app "$HOME_DIR/app.log" "Control panel:" --no-menubar --no-browser
+
+# Opening the app again while it runs must bring its window back, not do nothing.
+check_window() {
+  [ -z "${SCREENSHOT:-}" ] || { sleep 2; screencapture -x "$SCREENSHOT"; }
+  open "${BIN%/Contents/MacOS/*}"
+  for _ in $(seq 1 20); do
+    [ "$(grep -c "Showing the control panel window" "$1")" -ge 2 ] && return
+    sleep 0.5
+  done
+  echo "Opening the app again did not show its window:"; cat "$1"; exit 1
+}
 if [ "$(uname)" = Darwin ]; then
-  echo "--- with the menu-bar icon"
-  run_app "$HOME_DIR/app-menubar.log" "Menu bar icon is up"
+  echo "--- as a Mac app: menu-bar icon and window"
+  BEFORE_QUIT=check_window run_app "$HOME_DIR/app-window.log" "Control panel window is up"
+  if grep -q "Traceback" "$HOME_DIR/app-window.log"; then echo "Errors in the log"; exit 1; fi
 fi
 echo "Smoke test passed."
