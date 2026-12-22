@@ -123,6 +123,61 @@ class BulbTests(unittest.TestCase):
         self.assertEqual(self.bulb.state, "stopped")
 
 
+class OtherBulbTests(unittest.TestCase):
+    """Bulbs that differ from the usual colour bulb with music mode."""
+
+    def start(self, dps=None, music=True, **cfg):
+        self.fake = FakeBulb(music=music).start()
+        self.addCleanup(self.fake.close)
+        if dps is not None:
+            self.fake.dps = dict(dps)
+        settings = SyncSettings(updates_per_second=10)
+        bulb = Bulb(BulbConfig(id=self.fake.dev_id, key="0123456789abcdef", name="Other", ip="127.0.0.1",
+                               version=3.3, port=self.fake.port, **cfg), lambda: settings)
+        self.addCleanup(bulb.shutdown)
+        bulb.start()
+        bulb.set_streaming(True)
+        bulb.push((1.0, 0.0, 0.0))
+        return bulb
+
+    def test_without_music_mode_uses_colour_mode(self):
+        bulb = self.start(music=False)
+        self.assertTrue(wait_for(lambda: self.fake.dps["24"].startswith("000003e8") and self.fake.dps["21"] == "colour"),
+                        (bulb.snapshot(), self.fake.dps))
+        self.assertEqual((bulb.state, bulb.method), ("live", "colour"))
+        bulb.set_streaming(False)
+        self.assertTrue(wait_for(lambda: self.fake.dps["21"] == "white"))
+        self.assertEqual(self.fake.dps["22"], 800)
+
+    def test_flash_works_without_music_mode(self):
+        bulb = self.start(music=False)
+        self.assertTrue(wait_for(lambda: bulb.method == "colour"))
+        bulb.set_streaming(False)
+        self.assertTrue(wait_for(lambda: self.fake.dps["21"] == "white"))
+        before = len(self.fake.commands)
+        bulb.request_test()
+        self.assertTrue(wait_for(lambda: len([c for c in self.fake.commands[before:] if "24" in c["dps"]]) >= 3))
+
+    def test_music_mode_chosen_by_hand_is_kept(self):
+        bulb = self.start(music=False, method="music")
+        self.assertTrue(wait_for(lambda: bulb.state == "live"))
+        time.sleep(1.5)
+        self.assertEqual(bulb.method, "music")
+
+    def test_older_type_a_bulb_uses_colour_mode(self):
+        bulb = self.start({"1": True, "2": "white", "3": 255, "4": 255, "5": "ffffff0000ffff"})
+        self.assertTrue(wait_for(lambda: self.fake.dps["5"].startswith("ff0000")), (bulb.snapshot(), self.fake.dps))
+        self.assertEqual((bulb.bulb_type, bulb.method, self.fake.dps["2"]), ("A", "colour", "colour"))
+
+    def test_white_only_bulbs_say_why(self):
+        for dps in ({"1": True, "2": 500, "3": 0}, {"20": True, "21": "white", "22": 700, "23": 500}):
+            with self.subTest(dps=dps):
+                bulb = self.start(dps, music=False)
+                self.assertTrue(wait_for(lambda: "only does white light" in bulb.error), bulb.snapshot())
+                self.assertEqual(bulb.state, "error")
+                self.assertTrue(bulb._thread.is_alive())
+
+
 class BadKeyTests(unittest.TestCase):
     def test_wrong_key_reports_error(self):
         fake = FakeBulb().start()

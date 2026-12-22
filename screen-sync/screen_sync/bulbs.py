@@ -1,11 +1,11 @@
-"""Drive Wipro (Tuya-based) smart bulbs over the local network with tinytuya.
+"""Drive Tuya-based smart bulbs (Wipro, Havells DigiTap, ...) over the local network with tinytuya.
 
 Each bulb gets its own worker thread so a slow or offline bulb never stalls
 screen capture or the other bulbs. While syncing, colours are streamed with
 ``nowait=True`` (fire-and-forget) at a capped rate. By default they go to the
 bulb's *music mode* channel (DP 28 on most Tuya bulbs), which is built for
-rapid colour changes and fades smoothly between them. Bulbs that ignore music
-mode can be switched to plain colour mode from the control panel.
+rapid colour changes and fades smoothly between them. Bulbs without music mode
+get plain colour mode instead; the control panel can force either one.
 """
 
 from __future__ import annotations
@@ -40,8 +40,8 @@ _ERROR_HINTS = {
     "902": "the bulb did not answer in time: check its IP address",
     "904": "the bulb rejected the message: the local key or protocol version is probably wrong",
     "905": "the bulb seems to be offline",
-    "914": "wrong local key or protocol version: re-run the tinytuya wizard "
-           "(the key changes every time the bulb is re-paired)",
+    "914": "wrong local key or protocol version. The key changes every time the bulb is re-paired, "
+           "so run 'Set up bulbs' again",
 }
 
 
@@ -109,6 +109,7 @@ class Bulb:
         self._restore_on_exit = True
         self._test_requested = False
         self._method_override: str | None = None
+        self._music_ok: bool | None = None  # None until the bulb has shown whether it has music mode
         self._last_send_at = 0.0
         self._last_activity = 0.0
         self._last_mode_at = 0.0
@@ -216,10 +217,13 @@ class Bulb:
                 dev.detect_bulb(status)
             if not dev.bulb_configured:
                 raise BulbError("this device does not look like a bulb (unknown data points)")
+            self.bulb_type = dev.bulb_type
+            self.method = self._pick_method(dev)
         except Exception as exc:
             msg = str(exc)
             if "Unable to find device" in msg:
-                msg = "bulb not found on the network: put its IP address in config.json"
+                msg = ("bulb not found on this network: check that it is switched on and on the same Wi-Fi "
+                       "as this computer (or put its IP address in config.json)")
             self.state, self.error = "error", msg
             log.warning("[%s] connect failed: %s", cfg.label, msg)
             return False
@@ -227,26 +231,26 @@ class Bulb:
         self._dev = dev
         self.address = dev.address
         self.version = getattr(dev, "version", version)
-        self.bulb_type = dev.bulb_type
-        self.method = self._pick_method()
         self.state = "ready"
         self._last_activity = time.monotonic()
         log.info("[%s] connected at %s (protocol %s, type %s, %s mode)",
                  cfg.label, self.address, self.version, self.bulb_type, self.method)
         return True
 
-    def _pick_method(self) -> str:
-        dps = self._dev.dpset
+    def _pick_method(self, dev) -> str:
+        dps = dev.dpset
         wanted = self.cfg.method
         if wanted == "music" and dps.get("music"):
             return "music"
         if wanted == "colour" and dps.get("colour"):
             return "colour"
-        if dps.get("music"):
+        # tinytuya lists a music channel for every type A and B bulb, whether or not
+        # it has one. Type A is the older generation, where that channel is a scene.
+        if dps.get("music") and dev.bulb_type != "A" and self._music_ok is not False:
             return "music"
         if dps.get("colour"):
             return "colour"
-        raise BulbError("this bulb has no colour support")
+        raise BulbError("this bulb only does white light, so it can't follow the colours on screen")
 
     def _step(self) -> None:
         self._wake.wait(timeout=1.0)
@@ -256,11 +260,12 @@ class Bulb:
 
         if self._method_override is not None:
             self._method_override = None
-            new_method = self._pick_method()
+            new_method = self._pick_method(self._dev)
             if new_method != self.method:
                 self.method = new_method
+                self._last_sent = None  # send the colour again, in the new mode
                 if self._streaming:
-                    self._enter_mode()
+                    self._start_mode()
 
         if self._test_requested:
             self._test_requested = False
@@ -356,6 +361,31 @@ class Bulb:
             self._check(self._dev.set_multiple_values(values, nowait=True))
         self._last_mode_at = self._last_activity = time.monotonic()
 
+    def _start_mode(self) -> None:
+        """Enter the bulb's mode, and make sure music mode really took.
+
+        Bulbs without music mode ignore the request without an error, and would
+        stay white while we stream colours at them. So unless music mode was
+        chosen by hand, read the mode back once and fall back to colour mode.
+        """
+        self._enter_mode()
+        if self.method != "music" or self.cfg.method == "music" or self._music_ok:
+            return
+        mode = None
+        for pause in (0.3, 0.7):  # a slow bulb gets a second look
+            if self._stop.wait(pause):
+                return
+            mode = self._read_state().get(self._dp("mode"))
+            if mode == "music":
+                self._music_ok = True
+                return
+        if mode is None:
+            return  # no answer, so we can't tell: keep going and check again next time
+        self._music_ok = False
+        log.info("[%s] no music mode on this bulb (it stayed in %r): using colour mode", self.cfg.label, mode)
+        self.method = self._pick_method(self._dev)
+        self._enter_mode()
+
     def _floor(self, rgb: RGB) -> tuple[float, float, float]:
         dps = self._dev.dpset
         vmin = (dps.get("value_min") or 10) / float(dps.get("value_max") or 1000) + 0.003
@@ -391,7 +421,7 @@ class Bulb:
     def _begin_stream(self) -> None:
         if not self._restore:
             self._restore = self._read_state()
-        self._enter_mode()
+        self._start_mode()
         self._streaming = True
         self._last_sent = None
         self.state = "live"
@@ -408,7 +438,7 @@ class Bulb:
     def _run_test(self) -> None:
         log.info("[%s] test: red, green, blue", self.cfg.label)
         before = {} if self._streaming else self._read_state()
-        self._enter_mode()
+        self._start_mode()
         for colour in ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)):
             self._send_colour(colour, "jump")
             if self._stop.wait(0.8):
