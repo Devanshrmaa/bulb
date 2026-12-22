@@ -103,7 +103,9 @@ class Engine:
         except Exception as exc:
             self._capture_error = f"screen capture unavailable: {exc}"
         while not self._stop.is_set():
-            s = self.settings
+            # The panel can change settings and areas at any moment: use one copy per frame.
+            s = replace(self.settings)
+            targets = [(b, b.cfg.area or s.area) for b in self.bulbs]
             period = 1.0 / (s.capture_fps if self._syncing else PREVIEW_FPS)
             t0 = time.monotonic()
             grabber.monitor = s.monitor
@@ -117,7 +119,7 @@ class Engine:
                 continue
 
             dt, last = t0 - last, t0
-            areas = {s.area} | {b.cfg.area or s.area for b in self.bulbs}
+            areas = {s.area} | {area for _, area in targets}
             out = {}
             level = 0.0
             for area in areas:
@@ -127,8 +129,8 @@ class Engine:
                     level = a.screen_level
 
             if self._syncing:
-                for b in self.bulbs:
-                    b.push(out[b.cfg.area or s.area])
+                for b, area in targets:
+                    b.push(out[area])
 
             t1 = time.monotonic()
             frames = [t for t in frames if t1 - t < 2.0] + [t1]

@@ -119,7 +119,7 @@ def main(argv=None) -> int:
     from .capture import ScreenGrabber
     from .cloud_setup import REGIONS, SetupError, fetch_devices, lights_in, save_devices
     from .engine import Engine
-    from .server import PanelServer
+    from .server import PanelServer, claim_port
 
     if args.list_monitors:
         grabber = ScreenGrabber()
@@ -218,25 +218,30 @@ def main(argv=None) -> int:
         else:
             raise ValueError("unknown thing to open")
 
-    engine.start(syncing=not args.paused)
+    def start_server(port: int) -> PanelServer:
+        return PanelServer(engine, port, on_settings_changed=persist, on_quit=done.set,
+                           info=info, on_cloud_setup=run_cloud_setup, on_open=open_thing,
+                           setup_errors=(SetupError,))
 
+    use_menubar = system.IS_MAC and not args.no_menubar and menubar.available()
     server = None
     if not args.no_ui:
         try:
-            server = PanelServer(engine, args.port, on_settings_changed=persist, on_quit=done.set,
-                                 info=info, on_cloud_setup=run_cloud_setup, on_open=open_thing,
-                                 setup_errors=(SetupError,))
+            server = claim_port(start_server, args.port) if use_menubar else start_server(args.port)
         except OSError as exc:
             log.error("Can't open the control panel on port %d (%s). Is Ambient Sync already running? "
                       "Try --port 8766.", args.port, exc)
             if not args.no_browser:
                 webbrowser.open(f"http://127.0.0.1:{args.port}/")  # show the copy that is running
-            engine.shutdown()
             return 1
+
+    engine.start(syncing=not args.paused)  # only now, so two copies never fight over the bulbs
+    if server is not None:
         threading.Thread(target=server.serve_forever, name="panel", daemon=True).start()
         log.info("Control panel: %s", server.url)
-        if not args.no_browser:
-            threading.Timer(0.6, lambda: webbrowser.open(server.url)).start()
+    open_panel = server is not None and not args.no_browser
+    if open_panel and not use_menubar:  # the menu-bar app shows the panel in its own window
+        threading.Timer(0.6, lambda: webbrowser.open(server.url)).start()
 
     signal.signal(signal.SIGINT, lambda *_: done.set())
     if hasattr(signal, "SIGTERM"):
@@ -250,13 +255,15 @@ def main(argv=None) -> int:
         engine.shutdown(restore=True)
         log.info("Bye!")
 
-    if system.IS_MAC and not args.no_menubar and menubar.available():
+    if use_menubar:
         log.info("Ambient Sync is in your menu bar (◉). Quit from there to restore your lights.")
         try:
             # Quitting ends the process inside macOS, so the menu bar calls stop() itself.
-            menubar.run(engine, server.url if server else None, data_dir(), done, on_quit=stop)
+            menubar.run(engine, server.url if server else None, data_dir(), done, on_quit=stop, open_panel=open_panel)
         except Exception:
             log.exception("The menu-bar icon failed to start; use the control panel instead")
+            if open_panel:
+                webbrowser.open(server.url)
             _wait(done)
     else:
         log.info("Press Ctrl+C here (or 'Stop & exit' in the panel) to stop and restore your lights.")

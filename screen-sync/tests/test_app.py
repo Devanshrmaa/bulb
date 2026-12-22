@@ -1,7 +1,10 @@
 """The engine + control panel API, with a fake screen, the fake bulb and a mocked Tuya cloud."""
 
+import io
 import json
 import os
+import socket
+import struct
 import sys
 import tempfile
 import threading
@@ -9,6 +12,7 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+from http.server import BaseHTTPRequestHandler
 from unittest import mock
 
 import numpy as np
@@ -20,9 +24,10 @@ sys.path.insert(0, HERE)
 from fake_bulb import FakeBulb  # noqa: E402
 from screen_sync.bulbs import Bulb, BulbConfig  # noqa: E402
 from screen_sync.cloud_setup import SetupError, fetch_devices, lights_in  # noqa: E402
+from screen_sync.color import analyse  # noqa: E402
 from screen_sync.config import SyncSettings  # noqa: E402
 from screen_sync.engine import Engine  # noqa: E402
-from screen_sync.server import PanelServer  # noqa: E402
+from screen_sync.server import PanelServer, _LocalServer, claim_port  # noqa: E402
 
 
 class FakeScreen:
@@ -55,6 +60,10 @@ def wait_for(pred, timeout=5.0):
 class AppTests(unittest.TestCase):
     def setUp(self):
         FakeScreen.colour = (200, 30, 30)
+        self.crashes = []  # a crash in a background thread doesn't fail a test by itself
+        hook = mock.patch.object(threading, "excepthook", lambda a: self.crashes.append(repr(a.exc_value)))
+        hook.start()
+        self.addCleanup(hook.stop)
         self.fake = FakeBulb().start()
         self.settings = SyncSettings(smoothness=0.0, updates_per_second=10)
         cfg = BulbConfig(id=self.fake.dev_id, key="0123456789abcdef", name="Desk",
@@ -83,6 +92,7 @@ class AppTests(unittest.TestCase):
         self.server.stop()
         self.engine.shutdown()
         self.fake.close()
+        self.assertEqual(self.crashes, [])
 
     def call(self, path, body=None, headers=None):
         url = self.server.url.rstrip("/") + path
@@ -161,6 +171,25 @@ class AppTests(unittest.TestCase):
         self.assertTrue(self.quit.wait(5))  # the server answers first, then quits
 
 
+class EngineTests(unittest.TestCase):
+    def test_areas_changed_in_the_middle_of_a_frame(self):
+        """This used to crash the capture thread now and then, freezing the lights until a restart."""
+        pushed = []
+        bulb = mock.Mock(cfg=BulbConfig(id="b", key="0123456789abcdef"), push=pushed.append)
+        engine = Engine(SyncSettings(), [bulb], grabber_factory=FakeScreen)
+
+        def analyse_while_the_user_clicks(frame, settings):
+            bulb.cfg.area = "left"
+            engine.settings.area = "top"
+            return analyse(frame, settings)
+
+        with mock.patch("screen_sync.engine.analyse", analyse_while_the_user_clicks), \
+                mock.patch.object(threading, "excepthook", lambda a: None):
+            engine.start()
+            self.addCleanup(engine.shutdown)
+            self.assertTrue(wait_for(lambda: len(pushed) >= 3, 3), "the capture thread died")
+
+
 class FakeCloud:
     devices = []
     error = None
@@ -182,6 +211,81 @@ class PanelServerStartTests(unittest.TestCase):
             self.assertTrue(server.httpd.daemon_threads)
         finally:
             server.httpd.server_close()
+
+
+class DroppedConnectionTests(unittest.TestCase):
+    def test_says_nothing_when_the_window_drops_a_connection(self):
+        """WebKit opens spare connections and drops them. That isn't an error worth a traceback."""
+        server = PanelServer(mock.Mock(snapshot=dict), 0, on_settings_changed=lambda: None, on_quit=lambda: None)
+        self.addCleanup(server.httpd.server_close)
+        seen = threading.Event()
+        shutdown_request = server.httpd.shutdown_request
+        with mock.patch.object(server.httpd, "shutdown_request", lambda r: (shutdown_request(r), seen.set())), \
+                mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            with socket.create_connection(("127.0.0.1", server.port)) as conn:
+                conn.sendall(b"GET /")
+                threading.Thread(target=server.httpd.handle_request, daemon=True).start()
+                time.sleep(0.2)
+                conn.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))  # close with a reset
+            self.assertTrue(seen.wait(5))
+        self.assertEqual(err.getvalue(), "")
+
+
+class ClaimPortTests(unittest.TestCase):
+    """Opening the Mac app while another copy runs must not end up in the browser."""
+
+    def start(self, port, engine=None, on_quit=lambda: None):
+        server = PanelServer(engine or mock.Mock(snapshot=dict), port, on_settings_changed=lambda: None, on_quit=on_quit)
+        self.addCleanup(server.httpd.server_close)
+        return server
+
+    def serve(self, httpd):
+        thread = threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 5)
+        self.addCleanup(httpd.shutdown)
+
+    def test_takes_over_from_a_running_copy(self):
+        quits = []
+
+        def old_copy_quits():  # it restores the lights, then its port is freed as it exits
+            quits.append(time.monotonic())
+            threading.Timer(0.5, lambda: (old.httpd.shutdown(), old.httpd.server_close())).start()
+
+        old = self.start(0, on_quit=old_copy_quits)
+        self.serve(old.httpd)
+        new = claim_port(self.start, old.port)
+        self.assertEqual(len(quits), 1)
+        self.assertGreaterEqual(time.monotonic() - quits[0], 0.4)  # waited for it to finish
+        self.assertEqual(new.port, old.port)
+
+    def test_leaves_other_programs_alone(self):
+        posts = []
+
+        class Other(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.end_headers()
+
+            def do_POST(self):
+                posts.append(self.path)
+
+            def log_message(self, *_):
+                pass
+
+        other = _LocalServer(("127.0.0.1", 0), Other)
+        self.addCleanup(other.server_close)
+        self.serve(other)
+        new = claim_port(self.start, other.server_port)
+        self.assertNotIn(new.port, (0, other.server_port))
+        self.assertEqual(posts, [])
+
+    def test_still_opens_if_the_other_copy_hangs(self):
+        old = self.start(0)  # says OK to quitting, but never does
+        self.serve(old.httpd)
+        with self.assertLogs("screen_sync.server", "WARNING"):
+            new = claim_port(self.start, old.port, timeout=0.5)
+        self.assertNotIn(new.port, (0, old.port))
 
 
 class CloudSetupTests(unittest.TestCase):

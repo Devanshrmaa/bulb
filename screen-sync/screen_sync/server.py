@@ -7,10 +7,13 @@ and the Host header is checked to block DNS-rebinding tricks.
 
 from __future__ import annotations
 
+import http.client
 import json
 import logging
 import socketserver
+import sys
 import threading
+import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -32,6 +35,51 @@ class _LocalServer(ThreadingHTTPServer):
         # icon would be late. We only ever serve 127.0.0.1, so skip the lookup.
         socketserver.TCPServer.server_bind(self)
         self.server_name, self.server_port = self.server_address[:2]
+
+    def handle_error(self, request, client_address) -> None:
+        if not isinstance(sys.exc_info()[1], ConnectionError):  # the window may drop a connection at any time
+            super().handle_error(request, client_address)
+
+
+def ask_to_quit(port: int) -> bool:
+    """Ask the copy of Ambient Sync on this port to quit. False if something else has the port."""
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+    try:
+        conn.request("GET", "/api/state")
+        reply = conn.getresponse()
+        reply.read()
+        if not reply.getheader("Server", "").startswith("AmbientSync"):
+            return False
+        conn.request("POST", "/api/quit", "{}", {"Content-Type": "application/json"})
+        return conn.getresponse().status == HTTPStatus.OK
+    except (OSError, http.client.HTTPException):
+        return False
+    finally:
+        conn.close()
+
+
+def claim_port(start, port: int, timeout: float = 15.0):
+    """start(port), even if the port is taken: the copy of the app you just opened wins.
+
+    Another copy (say, the old version after an update) is asked to quit. It restores the
+    lights first, and its port is free once it has exited. If a different program has the
+    port, use any free one: the app's own window doesn't need a fixed address.
+    """
+    try:
+        return start(port)
+    except OSError as exc:
+        log.info("Port %d is taken (%s)", port, exc)
+    if ask_to_quit(port):
+        log.info("Another copy of Ambient Sync was running: taking over from it")
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            time.sleep(0.2)
+            try:
+                return start(port)
+            except OSError:
+                pass
+        log.warning("The other copy did not quit")
+    return start(0)
 
 
 class PanelServer:

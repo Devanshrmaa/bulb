@@ -10,8 +10,8 @@ to how it was.
   platform, so other Tuya colour bulbs work too.
 - Talks to the bulb **directly over your home Wi-Fi**, with no cloud in the loop,
   so it reacts quickly.
-- **Mac app** with a menu-bar icon, plus Windows and Linux.
-- A **control panel** in your browser: live colour preview, moods (Movie, Gaming,
+- **Mac app** with its own window and menu-bar icon, plus Windows and Linux.
+- A **control panel** (in your browser on Windows and Linux): live colour preview, moods (Movie, Gaming,
   Chill, Party), brightness, smoothness, colour richness, and screen area.
 - Two bulbs? Give one the **left** of the screen and the other the **right**.
 
@@ -61,8 +61,9 @@ developer" step.
 | **Screen Recording** | To see the colours on your screen. Without it, macOS only shows the app your wallpaper. | System Settings → Privacy & Security → Screen Recording → turn on **Ambient Sync**, then quit and reopen it |
 | **Local Network** (macOS 15+) | To talk to the bulb on your Wi-Fi | Click **Allow** when asked, or System Settings → Privacy & Security → Local Network |
 
-Once running, Ambient Sync lives in the **menu bar** (◉ while syncing, ○ when
-paused). The menu has Start/Pause, the Control Panel, the settings folder and
+The control panel is the app's window. Close it and Ambient Sync keeps syncing from
+the **menu bar** (◉ while syncing, ○ when paused); open the app again to bring the
+window back. The menu has Start/Pause, the Control Panel, the settings folder and
 Quit. Quitting restores your lights. Your settings and bulb keys live in
 `~/Library/Application Support/Ambient Sync/`.
 

@@ -3,8 +3,10 @@
 #   packaging/smoke_test.sh "dist/Ambient Sync.app/Contents/MacOS/Ambient Sync"
 # Checks: it starts, serves the panel, connects to a bulb over the real Tuya
 # protocol (so the bundled encryption works), streams colours, and restores
-# the bulb when told to quit. On macOS it does it all again with the menu-bar
-# icon on, where quitting ends the process inside macOS's terminate step.
+# the bulb when told to quit. On macOS it does it all again as the user gets it:
+# with the menu-bar icon and the control panel in its own window, where quitting
+# ends the process inside macOS's terminate step. Set SCREENSHOT to a .png path
+# to save a picture of that window.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -21,7 +23,8 @@ export AMBIENT_SYNC_HOME="$HOME_DIR"
 "$PY" -u tests/fake_bulb.py --port "$BULB_PORT" > "$BULB_LOG" 2>&1 &
 BULB_PID=$!
 APP_PID=
-trap 'kill $BULB_PID $APP_PID 2>/dev/null || true' EXIT
+OLD_PID=
+trap 'kill $BULB_PID $APP_PID $OLD_PID 2>/dev/null || true' EXIT
 cat > "$HOME_DIR/config.json" <<JSON
 {"bulbs": [{"name": "Smoke bulb", "id": "fakebulb00000000001", "key": "0123456789abcdef",
             "ip": "127.0.0.1", "version": 3.3, "port": $BULB_PORT}]}
@@ -37,7 +40,7 @@ run_app() {
   local mark rc=0 t0 panel_after=
   mark=$(wc -l < "$BULB_LOG")
   t0=$(date +%s)
-  "$BIN" --no-browser --port "$PORT" "$@" > "$log" 2>&1 &
+  "$BIN" --port "$PORT" "$@" > "$log" 2>&1 &
   APP_PID=$!
   for _ in $(seq 1 90); do
     if [ -z "$panel_after" ] && state >/dev/null 2>&1; then panel_after=$(( $(date +%s) - t0 )); fi
@@ -59,8 +62,11 @@ print('bulb:', b['state'], b['method'], '| panel colour:', s['colour'], '| captu
 assert b['state'] == 'live', b
 "
   grep -q "$wait_for" "$log" || { echo "Never logged '$wait_for':"; cat "$log"; exit 1; }
-  curl -sf "http://127.0.0.1:$PORT/" | grep -q "Set up your bulbs"
-  tail -n +"$((mark + 1))" "$BULB_LOG" | grep -q "dp21='music'"
+  # Not "curl | grep -q": grep stops reading at the first match, so curl can fail to
+  # write the rest, and pipefail then fails a test that was fine.
+  grep -q "Set up your bulbs" <<< "$(curl -sf "http://127.0.0.1:$PORT/")"
+  grep -q "dp21='music'" <<< "$(tail -n +"$((mark + 1))" "$BULB_LOG")"
+  [ -z "${BEFORE_QUIT:-}" ] || "$BEFORE_QUIT" "$log"
 
   curl -sf -X POST -H 'Content-Type: application/json' -d '{}' "http://127.0.0.1:$PORT/api/quit" >/dev/null
   for _ in $(seq 1 30); do kill -0 "$APP_PID" 2>/dev/null || break; sleep 0.5; done
@@ -74,9 +80,30 @@ assert b['state'] == 'live', b
 }
 
 echo "--- without the menu-bar icon"
-run_app "$HOME_DIR/app.log" "Control panel:" --no-menubar
+run_app "$HOME_DIR/app.log" "Control panel:" --no-menubar --no-browser
+
+# Opening the app again while it runs must bring its window back, not do nothing.
+check_window() {
+  [ -z "${SCREENSHOT:-}" ] || { sleep 2; screencapture -x "$SCREENSHOT" || echo "(no screenshot)"; }
+  open "${BIN%/Contents/MacOS/*}"
+  for _ in $(seq 1 20); do
+    [ "$(grep -c "Showing the control panel window" "$1")" -ge 2 ] && return
+    sleep 0.5
+  done
+  echo "Opening the app again did not show its window:"; cat "$1"; exit 1
+}
 if [ "$(uname)" = Darwin ]; then
-  echo "--- with the menu-bar icon"
-  run_app "$HOME_DIR/app-menubar.log" "Menu bar icon is up"
+  echo "--- as a Mac app: menu-bar icon and window"
+  BEFORE_QUIT=check_window run_app "$HOME_DIR/app-window.log" "Control panel window is up"
+  if grep -q "Traceback" "$HOME_DIR/app-window.log"; then echo "Errors in the log"; exit 1; fi
+
+  echo "--- opening a new copy while the old one still runs, as after an update"
+  "$BIN" --no-browser --port "$PORT" > "$HOME_DIR/old.log" 2>&1 &
+  OLD_PID=$!
+  for _ in $(seq 1 60); do grep -q "Menu bar icon is up" "$HOME_DIR/old.log" && break; sleep 0.5; done
+  run_app "$HOME_DIR/new.log" "Control panel window is up"
+  if kill -0 "$OLD_PID" 2>/dev/null; then echo "The old copy is still running:"; cat "$HOME_DIR/old.log"; exit 1; fi
+  grep -q "taking over from it" "$HOME_DIR/new.log"
+  grep -q "Bye!" "$HOME_DIR/old.log"
 fi
 echo "Smoke test passed."
