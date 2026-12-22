@@ -6,6 +6,7 @@ import io
 import json
 import os
 import sys
+import statistics
 import tempfile
 import threading
 import time
@@ -151,9 +152,13 @@ class StripTests(StripTestCase):
         aim(strip.glide, (0.0, 0.0, 1.0), 0.6)
         self.assertTrue(wait_for(lambda: self.last()[2] > 245, 8))
         sent = [(when, r / 255, b / 255) for when, (r, _, b) in self.fake.colours if when >= start]
-        self.assertGreater(len(sent), 30)  # twice as many as a bulb gets
-        for (t0, _, before), (t1, r, b) in zip(sent, sent[1:]):  # by the clock, so a busy test machine can't fail it
-            self.assertLess(b - before, 0.6 * (t1 - t0) + 0.02)
+        usual_gap = statistics.median(later[0] - sooner[0] for sooner, later in zip(sent, sent[1:]))
+        self.assertLess(usual_gap, 0.065)  # 42 ms, twice as often as a bulb
+        # A colour is worked out after the one before it arrived, and arrives a bit later itself. So the light
+        # can't have moved further between two colours than in the time from the one before them to the last.
+        sent = [(start, 1.0, 0.0)] * 2 + sent
+        for (since, _, _), (_, _, before), (until, r, b) in zip(sent, sent[1:], sent[2:]):
+            self.assertLess(b - before, 0.6 * (until - since) + 0.02)
             self.assertAlmostEqual(r + b, 1.0, 1)  # as much light halfway as at either end
 
     def test_repeats_a_colour_that_stays(self):
@@ -201,11 +206,12 @@ class StripTests(StripTestCase):
         self.assertTrue(wait_for(lambda: self.last() == (255, 0, 0)))
 
     def test_something_else(self):
-        self.fake.port = "00002a00-0000-1000-8000-00805f9b34fb"
-        with self.assertLogs("screen_sync.strips", "WARNING"):
+        self.fake.port, self.fake.properties = "00002a00-0000-1000-8000-00805f9b34fb", ["read"]
+        with self.assertLogs("screen_sync.strips") as logs:
             strip = self.syncing(self.fake)
             self.assertTrue(wait_for(lambda: strip.state == "error"))
         self.assertIn("isn't an LED strip", strip.error)
+        self.assertIn(f"only offers {self.fake.port} (read)", logs.output[0])  # to support it one day
         self.assertEqual((self.fake.commands, self.fake.connected), ([], False))
 
     def test_problems_with_bluetooth_itself(self):

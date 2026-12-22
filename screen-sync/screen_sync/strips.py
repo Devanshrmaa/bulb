@@ -326,6 +326,8 @@ class Strip(Light):
         ports = {port.uuid: port for port in client.services.characteristics.values()}
         self._port = next((ports[uuid] for uuid in WRITE_TO if uuid in ports), None)
         if self._port is None:
+            log.info("[%s] %s only offers %s", self.cfg.label, self.cfg.model or "the strip",  # to support it one day
+                     ", ".join(f"{uuid} ({'/'.join(port.properties)})" for uuid, port in ports.items()) or "nothing")
             raise NotAStrip("This Bluetooth device isn't an LED strip that Ambient Sync can control. "
                             "Remove it and search again")
         if "write" not in self._port.properties:

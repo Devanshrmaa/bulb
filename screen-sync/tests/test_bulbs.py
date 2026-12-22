@@ -96,8 +96,8 @@ class BulbTests(unittest.TestCase):
         times = [c["t"] for c in self.fake.commands if "28" in c["dps"]]
         blue = [colorsys.hsv_to_rgb(h / 360, s, v)[2] ** 2.2 for _, h, s, v in self.fake.music_colours()]
         self.assertGreater(len(blue), 20)
-        for i in range(2, len(blue)):  # going by the clock, so a busy test machine can't fail it
-            self.assertLess(blue[i] - blue[i - 1], 0.6 * (times[i] - times[i - 1]) + 0.1)
+        for i in range(3, len(blue)):  # by the clock, counting that colours can be held up on their way
+            self.assertLess(blue[i] - blue[i - 1], 0.6 * (times[i] - times[i - 3]) + 0.1)
 
     def test_unchanged_colour_is_not_resent(self):
         self.bulb.set_streaming(True)

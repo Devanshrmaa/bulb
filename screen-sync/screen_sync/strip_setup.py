@@ -46,7 +46,10 @@ class StripSetup:
 
     def search(self, _body: dict) -> dict:
         added = {s.cfg.address for s in self._strips()}
-        return {"nearby": [asdict(n) for n in search() if n.address not in added]}
+        nearby = [n for n in search() if n.address not in added]
+        strips = [n.name for n in nearby if n.is_strip]
+        log.info("Bluetooth search: %s, and %d other device(s)", ", ".join(strips) or "no strip", len(nearby) - len(strips))
+        return {"nearby": [asdict(n) for n in nearby]}
 
     def add(self, body: dict) -> dict:
         address = str(body.get("address", ""))
