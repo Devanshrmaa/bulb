@@ -28,8 +28,9 @@ CONTROL, STATUS, HEART_BEAT, DP_QUERY = 7, 8, 9, 10
 
 
 class FakeBulb:
-    def __init__(self, dev_id="fakebulb00000000001", key="0123456789abcdef", host="127.0.0.1", port=0):
+    def __init__(self, dev_id="fakebulb00000000001", key="0123456789abcdef", host="127.0.0.1", port=0, music=True):
         self.dev_id = dev_id
+        self.music = music  # False: ignore music mode without an error, like bulbs that lack it
         self.key = key.encode("latin1")
         self.dps = {
             "20": True, "21": "white", "22": 800, "23": 500,
@@ -132,6 +133,8 @@ class FakeBulb:
         if msg.cmd == CONTROL:
             req = self._decrypt(msg.payload)
             dps = req.get("dps", {})
+            if not self.music:
+                dps = {dp: v for dp, v in dps.items() if dp != "28" and v != "music"}
             with self.lock:
                 self.dps.update(dps)
                 self.commands.append({"t": time.monotonic(), "dps": dict(dps)})

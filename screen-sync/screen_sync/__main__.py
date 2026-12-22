@@ -188,10 +188,16 @@ def main(argv=None) -> int:
         save_devices(args.devices, devices)
         log.info("Saved %d device(s) from Tuya cloud to %s", len(devices), args.devices)
         engine.set_bulbs(make_bulbs())
-        note = ""
+        notes = []
+        light_ids = {d["id"] for d in lights}
+        skipped = [f"{d.get('name') or d.get('id', '?')} (type {d.get('category') or 'unknown'})"
+                   for d in devices if d.get("id") not in light_ids]
+        if skipped:
+            log.info("Not lights, skipped: %s", ", ".join(skipped))
+            notes.append(f"Skipped, not a light: {', '.join(skipped)}.")
         if source and os.path.abspath(source) == os.path.abspath(args.config):
-            note = "config.json lists bulbs, so it is still used. Delete it to use the bulbs found here."
-        return {"found": [d.get("name") or d["id"] for d in lights], "note": note}
+            notes.append("config.json lists bulbs, so it is still used. Delete it to use the bulbs found here.")
+        return {"found": [d.get("name") or d["id"] for d in lights], "note": " ".join(notes)}
 
     def info() -> dict:
         return {

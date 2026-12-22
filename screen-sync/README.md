@@ -99,8 +99,10 @@ developer cloud:
 2. **Create a Tuya cloud project.** Sign up at <https://iot.tuya.com>, then go to
    **Cloud → Development → Create Cloud Project**:
    - Development method: **Smart Home**
-   - Data center: the one for your country (**India** if you are in India).
-     It must match your Smart Life account's region.
+   - Data center: the one that serves your **Smart Life account's region**, which
+     can differ from where you live. Check it in Smart Life under **Me → Settings →
+     Account and Security → Region**: India uses **India**, Canada and the US use
+     **Western America**. With the wrong one, the project shows no devices.
    - If a wizard asks which APIs to add, keep the defaults. Make sure **IoT Core**
      and **Authorization Token Management** are on (project → **Service API**).
 3. **Link Smart Life to the project.** In the project, open **Devices → Link App
@@ -114,6 +116,11 @@ developer cloud:
      `devices.json` and starts driving your bulbs right away. The secret isn't saved.
    - **Or in a terminal:** run `python -m tinytuya wizard` inside this folder and
      answer its questions. It writes the same `devices.json`.
+
+**More bulbs, or another brand?** Bulbs from other Tuya-based brands work the same
+way, such as Havells bulbs that use the **DigiTap** app. Add the bulb to the same
+Smart Life account, then press **Find my bulbs** again. Each bulb gets its own card,
+where you can give it a side of the screen. It has to be a colour bulb.
 
 > Re-pairing a bulb gives it a **new local key**. If you ever re-pair, run the
 > setup again. Tuya's free IoT Core plan expires after a while. If setup starts
@@ -165,7 +172,8 @@ in a lamp pointing at the wall, not straight at your eyes.
 | --- | --- |
 | Bulb card says *wrong local key or protocol version* | Run the setup again; the key changes when a bulb is re-paired. If it persists, set `"version": 3.4` (or `3.5`) in `config.json`. |
 | *Can't reach the bulb* / *not found on the network* | The computer and bulb must be on the same Wi-Fi network (not a guest network). On a Mac, allow **Local Network**. Give the bulb a fixed IP in your router and put it in `config.json`. |
-| Bulb connects but the colour doesn't change | In the bulb card set **Control** to **Colour mode** (some bulbs ignore music mode). |
+| Bulb connects but the colour doesn't change | In the bulb card set **Control** to **Colour mode**. Bulbs without music mode are switched to it automatically, but a few accept music mode and then ignore the colours. |
+| *This bulb only does white light* | It has no colour LEDs, so it can't follow the screen. |
 | Preview is black while a streaming app plays | That app blocks screen capture (DRM). Turn off **hardware acceleration** in your browser, or play local videos in VLC. |
 | Mac: colours never change / match the wallpaper | Allow **Screen Recording** for Ambient Sync, then quit and reopen it. |
 | Bulb lags or drops off | Lower **Advanced → Bulb updates per second** to 4–5. |
