@@ -67,13 +67,13 @@ def _check_dependencies() -> None:
     for mod in ("numpy", "mss", "tinytuya"):
         try:
             __import__(mod)
-        except ImportError:
-            missing.append(mod)
+        except ImportError as exc:
+            missing.append(f"{mod} ({exc})")
     if missing:
-        sys.exit(
-            "Missing packages: " + ", ".join(missing) +
-            "\nInstall them with:  python -m pip install -r requirements.txt"
-        )
+        msg = ("Missing packages: " + "; ".join(missing) +
+               "\nInstall them with:  python -m pip install -r requirements.txt")
+        log.error(msg)
+        sys.exit(msg)
 
 
 def _load_overrides(path: str) -> dict:

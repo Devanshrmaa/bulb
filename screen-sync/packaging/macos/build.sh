@@ -14,8 +14,7 @@ PY=${PYTHON:-python3}
 if [ ! -d .build-venv ]; then
   "$PY" -m venv .build-venv
 fi
-.build-venv/bin/python -m pip install --upgrade pip >/dev/null
-.build-venv/bin/python -m pip install -r requirements.txt -r packaging/macos/requirements-build.txt
+packaging/macos/install-deps.sh .build-venv/bin/python -r packaging/macos/requirements-build.txt
 
 .build-venv/bin/pyinstaller --noconfirm --clean packaging/macos/AmbientSync.spec
 

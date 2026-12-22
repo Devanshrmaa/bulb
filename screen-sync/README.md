@@ -202,8 +202,9 @@ python ambient.py --help          # everything else
 ## Development
 
 ```bash
-python -m pip install -r requirements.txt
+python -m pip install -r requirements.txt     # on a Mac: packaging/macos/install-deps.sh python3
 python -m unittest discover -s tests -v
+packaging/smoke_test.sh path/to/built/binary  # end-to-end check of a packaged app
 ```
 
 The tests need no hardware: `tests/fake_bulb.py` is a small fake Tuya bulb that

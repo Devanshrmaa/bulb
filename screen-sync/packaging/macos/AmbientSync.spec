@@ -11,8 +11,11 @@ a = Analysis(
     [os.path.join(ROOT, "ambient.py")],
     pathex=[ROOT],
     datas=[(os.path.join(ROOT, "screen_sync", "panel.html"), "screen_sync")],
-    hiddenimports=["rumps"],
-    excludes=["tkinter", "matplotlib", "PIL", "pytest"],
+    hiddenimports=["rumps", "Cryptodome.Cipher.AES"],
+    # tinytuya prefers 'cryptography', but on Intel Macs pip builds it from
+    # source against Homebrew's OpenSSL, which then fails to load inside the
+    # bundle. PyCryptodomex is self-contained, so ship that instead.
+    excludes=["tkinter", "matplotlib", "PIL", "pytest", "cryptography"],
     noarchive=False,
 )
 pyz = PYZ(a.pure)

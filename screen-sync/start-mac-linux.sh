@@ -5,7 +5,11 @@ cd "$(dirname "$0")"
 if [ ! -d .venv ]; then
   echo "First run: setting things up, this takes a minute..."
   python3 -m venv .venv
-  .venv/bin/python -m pip install --upgrade pip >/dev/null
-  .venv/bin/python -m pip install -r requirements.txt
+  if [ "$(uname)" = "Darwin" ]; then
+    packaging/macos/install-deps.sh .venv/bin/python
+  else
+    .venv/bin/python -m pip install --upgrade pip >/dev/null
+    .venv/bin/python -m pip install -r requirements.txt
+  fi
 fi
 exec .venv/bin/python ambient.py "$@"
