@@ -31,6 +31,9 @@ to how it was.
 1. Open this repo on GitHub, then **Actions → macOS app →** the latest green run.
 2. Under **Artifacts**, download `Ambient-Sync-macOS-arm64` (Apple Silicon:
    M1/M2/M3/M4) or `Ambient-Sync-macOS-x86_64` (Intel Macs). Unzip it.
+   The Intel one also runs on Apple Silicon (macOS offers to install Rosetta the
+   first time), so use it if the arm64 download is missing: GitHub sometimes
+   runs out of Apple Silicon Macs to build on.
 3. Drag **Ambient Sync.app** into **Applications**.
 4. The first time you open it, macOS says it can't verify the developer, because
    the app isn't notarised by Apple. Go to **System Settings → Privacy &
@@ -47,7 +50,9 @@ cd screen-sync
 ./packaging/macos/build.sh
 ```
 
-That makes `dist/Ambient Sync.app` and a zip you can share.
+That makes `dist/Ambient Sync.app` for your Mac's own chip, and a zip you can share.
+An app you build yourself opens straight away, without the "can't verify the
+developer" step.
 
 **The two permissions macOS asks for**, both needed:
 
