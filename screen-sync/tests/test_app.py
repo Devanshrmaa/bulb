@@ -1,6 +1,7 @@
 """The engine + control panel API, with a fake screen, the fake bulb and a mocked Tuya cloud."""
 
 import io
+import itertools
 import json
 import os
 import socket
@@ -24,7 +25,7 @@ sys.path.insert(0, HERE)
 from fake_bulb import FakeBulb  # noqa: E402
 from screen_sync.bulbs import Bulb, BulbConfig  # noqa: E402
 from screen_sync.cloud_setup import SetupError, fetch_devices, lights_in  # noqa: E402
-from screen_sync.color import analyse  # noqa: E402
+from screen_sync.color import Glide, analyse  # noqa: E402
 from screen_sync.config import SyncSettings  # noqa: E402
 from screen_sync.engine import Engine  # noqa: E402
 from screen_sync.server import PanelServer, _LocalServer, claim_port  # noqa: E402
@@ -65,7 +66,7 @@ class AppTests(unittest.TestCase):
         hook.start()
         self.addCleanup(hook.stop)
         self.fake = FakeBulb().start()
-        self.settings = SyncSettings(smoothness=0.0, updates_per_second=10)
+        self.settings = SyncSettings(smoothness=0.0, max_updates_per_second=10)
         cfg = BulbConfig(id=self.fake.dev_id, key="0123456789abcdef", name="Desk",
                          ip="127.0.0.1", version=3.3, port=self.fake.port)
         self.engine = Engine(self.settings, [Bulb(cfg, lambda: self.settings)], grabber_factory=FakeScreen)
@@ -174,20 +175,57 @@ class AppTests(unittest.TestCase):
 class EngineTests(unittest.TestCase):
     def test_areas_changed_in_the_middle_of_a_frame(self):
         """This used to crash the capture thread now and then, freezing the lights until a restart."""
-        pushed = []
-        bulb = mock.Mock(cfg=BulbConfig(id="b", key="0123456789abcdef"), push=pushed.append)
+        bulb = mock.Mock(cfg=BulbConfig(id="b", key="0123456789abcdef"))
         engine = Engine(SyncSettings(), [bulb], grabber_factory=FakeScreen)
 
-        def analyse_while_the_user_clicks(frame, settings):
+        def analyse_while_the_user_clicks(*args):
             bulb.cfg.area = "left"
             engine.settings.area = "top"
-            return analyse(frame, settings)
+            return analyse(*args)
 
         with mock.patch("screen_sync.engine.analyse", analyse_while_the_user_clicks), \
                 mock.patch.object(threading, "excepthook", lambda a: None):
             engine.start()
             self.addCleanup(engine.shutdown)
-            self.assertTrue(wait_for(lambda: len(pushed) >= 3, 3), "the capture thread died")
+            self.assertTrue(wait_for(lambda: bulb.glide.aim.call_count >= 3, 3), "the capture thread died")
+
+    def test_sticks_with_one_of_two_equal_colours(self):
+        class OrangeAndTeal(FakeScreen):
+            splits = itertools.cycle((66, 58))  # each is a little stronger in turn
+
+            def grab(self):
+                frame, split = super().grab(), next(self.splits)
+                frame[:, :split], frame[:, split:] = (230, 120, 20), (20, 150, 160)
+                return frame
+
+        bulb = mock.Mock(cfg=BulbConfig(id="b", key="0123456789abcdef"), glide=Glide())
+        engine = Engine(SyncSettings(smoothness=0.0), [bulb], grabber_factory=OrangeAndTeal)
+        engine.start()
+        self.addCleanup(engine.shutdown)
+        self.assertTrue(wait_for(bulb.glide.now))
+        reds = []
+        for _ in range(30):
+            reds.append(bulb.glide.now()[0])
+            time.sleep(0.03)
+        self.assertLess(max(reds) - min(reds), 0.1)
+
+    def test_moving_a_bulb_to_another_area_glides_too(self):
+        class RedAndBlue(FakeScreen):
+            def grab(self):
+                frame = super().grab()
+                frame[:, :80], frame[:, 80:] = (255, 0, 0), (0, 0, 255)
+                return frame
+
+        cfg = BulbConfig(id="b", key="0123456789abcdef", area="left")
+        bulb = mock.Mock(cfg=cfg, glide=Glide())
+        engine = Engine(SyncSettings(smoothness=0.6), [bulb], grabber_factory=RedAndBlue)
+        engine.start()
+        self.addCleanup(engine.shutdown)
+        self.assertTrue(wait_for(lambda: (bulb.glide.now() or (0,))[0] > 0.9))
+        cfg.area = "right"
+        time.sleep(0.4)
+        self.assertGreater(bulb.glide.now()[0], 0.7)  # still mostly red
+        self.assertTrue(wait_for(lambda: bulb.glide.now()[2] > 0.95 and bulb.glide.now()[0] < 0.2, 8))
 
 
 class FakeCloud:

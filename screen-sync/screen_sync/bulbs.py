@@ -1,9 +1,10 @@
 """Drive Tuya-based smart bulbs (Wipro, Havells DigiTap, ...) over the local network with tinytuya.
 
 Each bulb gets its own worker thread so a slow or offline bulb never stalls
-screen capture or the other bulbs. While syncing, colours are streamed with
-``nowait=True`` (fire-and-forget) at a capped rate. By default they go to the
-bulb's *music mode* channel (DP 28 on most Tuya bulbs), which is built for
+screen capture or the other bulbs. While syncing, it sends the colour of that
+very moment on an even beat, without waiting for each reply (``nowait=True``),
+but it holds back while a bulb still has earlier colours to carry out. By default
+colours go to the bulb's *music mode* channel (DP 28 on most Tuya bulbs), built for
 rapid colour changes and fades smoothly between them. Bulbs without music mode
 get plain colour mode instead; the control panel can force either one.
 """
@@ -20,10 +21,11 @@ from dataclasses import dataclass, field
 
 try:
     import tinytuya
+    from tinytuya.core import command_types, message_helper
 except ImportError:  # pragma: no cover - reported nicely at start-up
     tinytuya = None
 
-from .color import RGB, WARM_WHITE, to_hex
+from .color import RGB, WARM_WHITE, Glide, to_hex
 
 log = logging.getLogger("screen_sync.bulbs")
 
@@ -88,21 +90,22 @@ def _error_text(res: dict) -> str:
 
 
 class Bulb:
-    """One bulb, one thread. Thread-safe public methods: push, set_streaming,
-    request_test, snapshot, shutdown."""
+    """One bulb, one thread. ``glide`` holds the colour to show while streaming.
+    Thread-safe public methods: set_streaming, request_test, snapshot, shutdown."""
 
     HEARTBEAT_EVERY = 9.0
     REASSERT_MODE_EVERY = 20.0
+    MAX_PENDING = 2      # commands a bulb may still be working on before it gets another colour
+    REPLY_TIMEOUT = 0.5  # stop waiting for confirmations after this long
 
     def __init__(self, cfg: BulbConfig, get_settings) -> None:
         self.cfg = cfg
+        self.glide = Glide()
         self._get_settings = get_settings
-        self._lock = threading.Lock()
         self._wake = threading.Event()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._dev = None
-        self._target: RGB | None = None
         self._want_stream = False
         self._streaming = False
         self._restore: dict = {}
@@ -110,7 +113,11 @@ class Bulb:
         self._test_requested = False
         self._method_override: str | None = None
         self._music_ok: bool | None = None  # None until the bulb has shown whether it has music mode
+        self._next_send_at = 0.0
         self._last_send_at = 0.0
+        self._inbox = b""
+        self._pending: deque[str] = deque()  # commands the bulb hasn't confirmed yet: "mode" or "colour"
+        self._confirms: bool | None = None  # does it confirm colours? None until the first one shows it
         self._last_activity = 0.0
         self._last_mode_at = 0.0
         self._last_sent: RGB | None = None
@@ -127,11 +134,6 @@ class Bulb:
         if self._thread is None:
             self._thread = threading.Thread(target=self._run, name=f"bulb-{self.cfg.label}", daemon=True)
             self._thread.start()
-
-    def push(self, rgb: RGB) -> None:
-        with self._lock:
-            self._target = rgb
-        self._wake.set()
 
     def set_streaming(self, on: bool) -> None:
         self._want_stream = on
@@ -253,7 +255,9 @@ class Bulb:
         raise BulbError("this bulb only does white light, so it can't follow the colours on screen")
 
     def _step(self) -> None:
-        self._wake.wait(timeout=1.0)
+        pause = self._next_send_at - time.monotonic() if self._streaming else 1.0
+        if pause > 0:
+            self._wake.wait(timeout=pause)
         self._wake.clear()
         if self._stop.is_set():
             return
@@ -276,58 +280,101 @@ class Bulb:
         elif not self._want_stream and self._streaming:
             self._end_stream()
 
-        now = time.monotonic()
         if self._streaming:
-            settings = self._get_settings()
-            interval = 1.0 / max(0.5, float(settings.updates_per_second))
-            wait = self._last_send_at + interval - now
-            if wait > 0 and self._stop.wait(wait):
-                return
-            self._drain()  # catch a dropped connection before sending into it
-            with self._lock:
-                target = self._target
-            if self._last_mode_at == 0.0:
-                self._enter_mode()
-            if target is not None and self._changed(target):
-                self._send_colour(target, settings.transition)
-            if time.monotonic() - self._last_mode_at > self.REASSERT_MODE_EVERY:
-                self._enter_mode()  # in case someone changed the bulb from the phone app
-
-        self._drain()
+            self._stream()
+        else:
+            self._drain()
         if time.monotonic() - self._last_activity > self.HEARTBEAT_EVERY:
             self._check(self._dev.heartbeat(nowait=True))
             self._last_activity = time.monotonic()
+
+    def _stream(self) -> None:
+        """Send the colour of this very moment, if it's time and the bulb is ready for it."""
+        now = time.monotonic()
+        if now < self._next_send_at:
+            return  # woken up for something else
+        confirmed = self._drain()  # also catches a dropped connection before sending into it
+        if not self._ready(confirmed):
+            self._next_send_at = now + 0.02
+            return
+        settings = self._get_settings()
+        self._next_send_at = now + 1.0 / settings.max_updates_per_second
+        if self._last_mode_at == 0.0:
+            self._enter_mode()
+        colour = self.glide.now()
+        if colour is not None and self._changed(colour):
+            self._send_colour(colour, settings.transition)
+        if time.monotonic() - self._last_mode_at > self.REASSERT_MODE_EVERY:
+            self._enter_mode()  # in case someone changed the bulb from the phone app
+
+    def _ready(self, confirmed: int) -> bool:
+        """Can the bulb take another colour, now that it confirmed this many commands?
+
+        A colour sent while it's still busy only queues up inside the bulb, and the
+        light falls behind the screen. Bulbs that don't confirm colours can't tell us,
+        so they just get the usual rate.
+        """
+        for _ in range(confirmed):  # they come back in the order the commands were sent
+            if not self._pending or self._pending.popleft() == "colour":
+                self._confirms = True
+        if self._confirms is False:
+            return True
+        if self._pending and time.monotonic() - self._last_activity > self.REPLY_TIMEOUT:
+            self._pending.clear()
+            self._confirms = False  # until it confirms a colour after all
+        return len(self._pending) < self.MAX_PENDING
 
     # ------------------------------------------------------------- helpers
     def _check(self, res) -> None:
         if isinstance(res, dict) and res.get("Error"):
             raise BulbError(_error_text(res))
 
-    def _drain(self) -> None:
-        """Discard acks/status pushes so the socket buffer never fills up, and
-        notice when the bulb has closed the connection (they drop idle ones)."""
+    def _drain(self) -> int:
+        """Read what the bulb sent back, so the socket buffer never fills up, and notice
+        when it has closed the connection (they drop idle ones). Returns how many
+        commands it confirmed."""
         sock = getattr(self._dev, "socket", None)
         if sock is None:
-            return
+            return 0
         try:
             while select.select([sock], [], [], 0)[0]:
-                if not sock.recv(65536):
+                data = sock.recv(65536)
+                if not data:
                     self._connection_lost()
-                    return
+                    return 0
+                self._inbox += data
         except (OSError, ValueError):
             self._connection_lost()
+            return 0
+        confirmed = 0
+        while len(self._inbox) >= 18:  # the longest header
+            try:
+                head = message_helper.parse_header(self._inbox)
+            except Exception:
+                self._inbox = b""  # not the start of a message: carry on with the next one
+                break
+            if len(self._inbox) < head.total_length:
+                break
+            self._inbox = self._inbox[head.total_length:]
+            confirmed += head.cmd in (command_types.CONTROL, command_types.CONTROL_NEW)
+        return confirmed
+
+    def _hang_up(self) -> None:
+        self._dev.close()
+        self._inbox = b""
+        self._pending.clear()
 
     def _connection_lost(self) -> None:
         # The next command reconnects automatically. Whatever was sent just
         # before the drop may never have arrived, so send the colour and mode again.
-        self._dev.close()
+        self._hang_up()
         self._last_sent = None
         self._last_mode_at = 0.0
 
     def _fresh(self) -> None:
-        """Start a blocking request on a clean connection (no stale acks queued)."""
+        """Start a blocking request on a clean connection (no stale replies queued)."""
         self._drain()
-        self._dev.close()
+        self._hang_up()
 
     def _dp(self, name: str):
         return self._dev.dpset.get(name)
@@ -359,6 +406,7 @@ class Bulb:
             values[self._dp("mode")] = "music" if self.method == "music" else "colour"
         if values:
             self._check(self._dev.set_multiple_values(values, nowait=True))
+            self._pending.append("mode")
         self._last_mode_at = self._last_activity = time.monotonic()
 
     def _start_mode(self) -> None:
@@ -402,7 +450,7 @@ class Bulb:
     def _changed(self, rgb: RGB) -> bool:
         if self._last_sent is None:
             return True
-        return max(abs(a - b) for a, b in zip(rgb, self._last_sent)) > 0.006
+        return max(abs(a - b) for a, b in zip(rgb, self._last_sent)) > 0.002
 
     def _send_colour(self, rgb: RGB, transition: str = "fade") -> None:
         r, g, b = self._floor(rgb)
@@ -414,6 +462,8 @@ class Bulb:
             hexval = dev.rgb_to_hexvalue(r * 255.0, g * 255.0, b * 255.0, dev.dpset["value_hexformat"])
             res = dev.set_value(self._dp("colour"), hexval, nowait=True)
         self._check(res)
+        if self._confirms is not False:
+            self._pending.append("colour")
         self._last_sent = (r, g, b)
         self._last_send_at = self._last_activity = time.monotonic()
         self._stats.mark()
@@ -452,7 +502,7 @@ class Bulb:
         log.warning("[%s] %s (reconnecting)", self.cfg.label, exc)
         try:
             if self._dev is not None:
-                self._dev.close()
+                self._hang_up()
         finally:
             self._dev = None
             self._streaming = False  # re-enter music/colour mode after reconnecting

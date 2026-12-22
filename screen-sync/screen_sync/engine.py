@@ -9,7 +9,7 @@ from dataclasses import asdict, replace
 
 from .bulbs import Bulb
 from .capture import ScreenGrabber
-from .color import Smoother, analyse, to_hex
+from .color import Analysis, Glide, analyse, to_hex
 from .config import SyncSettings
 
 log = logging.getLogger("screen_sync.engine")
@@ -26,7 +26,7 @@ class Engine:
         self._stop = threading.Event()
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
-        self._colours: dict[str, tuple[float, float, float]] = {}
+        self._glides: dict[str, Glide] = {}  # the panel's live colour for each part of the screen in use
         self._screen_level = 0.0
         self._fps = 0.0
         self._frame_ms = 0.0
@@ -74,7 +74,7 @@ class Engine:
     def snapshot(self) -> dict:
         s = self.settings
         with self._lock:
-            colours = {k: to_hex(v) for k, v in self._colours.items()}
+            colours = {area: to_hex(glide.now()) for area, glide in self._glides.items()}
             main = colours.get(s.area)
             return {
                 "syncing": self._syncing,
@@ -95,8 +95,7 @@ class Engine:
     # -------------------------------------------------------------- worker
     def _loop(self) -> None:
         grabber = self._grabber_factory(monitor=self.settings.monitor)
-        smoothers: dict[str, Smoother] = {}
-        last = time.monotonic()
+        found: dict[str, Analysis] = {}
         frames: list[float] = []
         try:
             self._monitors = grabber.monitors()
@@ -118,25 +117,19 @@ class Engine:
                 self._stop.wait(1.0)
                 continue
 
-            dt, last = t0 - last, t0
-            areas = {s.area} | {area for _, area in targets}
-            out = {}
-            level = 0.0
-            for area in areas:
-                a = analyse(frame, replace(s, area=area))
-                out[area] = smoothers.setdefault(area, Smoother()).update(a, dt, s.smoothness)
-                if area == s.area:
-                    level = a.screen_level
-
-            if self._syncing:
-                for b, area in targets:
-                    b.push(out[area])
+            found = {area: analyse(frame, replace(s, area=area), found[area].hue if area in found else None)
+                     for area in {s.area} | {area for _, area in targets}}
+            glides = {area: self._glides.get(area) or Glide() for area in found}
+            for area, a in found.items():
+                glides[area].aim(a, s.smoothness)
+            for b, area in targets:
+                b.glide.aim(found[area], s.smoothness)
 
             t1 = time.monotonic()
             frames = [t for t in frames if t1 - t < 2.0] + [t1]
             with self._lock:
-                self._colours = out
-                self._screen_level = level
+                self._glides = glides
+                self._screen_level = found[s.area].screen_level
                 self._frame_ms = (t1 - t0) * 1000.0
                 self._fps = len(frames) / 2.0
             self._stop.wait(max(0.0, period - (t1 - t0)))

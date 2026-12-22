@@ -152,8 +152,8 @@ connect) or give each bulb part of the screen, copy `config.example.json` to
   slow, dimmer) and **Party** (punchy, instant).
 - **Colour style:** *Vivid* follows the strongest colour on screen. *Natural*
   blends the whole picture.
-- **Smoothness:** low is snappy, high gives slow dreamy fades. Hard scene cuts
-  always catch up quickly.
+- **Smoothness:** how long the light takes to glide to a new colour: about half a
+  second at 20%, 2.5 seconds at 60% (Movie) and 6 seconds at 100%.
 - **Follow screen brightness:** dims the bulb in dark scenes. **Dark-scene glow**
   sets how dim it can get. The bulb never switches off.
 - **Warm white for grey scenes:** documents and black-and-white films get a cosy
@@ -177,8 +177,9 @@ in a lamp pointing at the wall, not straight at your eyes.
 | *This bulb only does white light* | It has no colour LEDs, so it can't follow the screen. |
 | Preview is black while a streaming app plays | That app blocks screen capture (DRM). Turn off **hardware acceleration** in your browser, or play local videos in VLC. |
 | Mac: colours never change / match the wallpaper | Allow **Screen Recording** for Ambient Sync, then quit and reopen it. |
-| Bulb lags or drops off | Lower **Advanced → Bulb updates per second** to 4–5. |
-| Flicker | Raise **Smoothness**, or set **Bulb transition** to *Fade*. |
+| Colours change in steps | Raise **Smoothness**, and set **Advanced → Bulb transition** to *Fade*. |
+| Light reacts too slowly | Lower **Smoothness**. |
+| Bulb lags or drops off | Lower **Advanced → Max bulb updates per second** to 4–5. |
 | "Port 8765 in use" | It's already running: look for ◉ in the menu bar. Or start with `--port 8766`. |
 
 On the Mac app, details are logged to
@@ -204,14 +205,17 @@ python ambient.py --help          # everything else
    screen and samples it down to about 160×90 pixels.
 2. **Colour:** letterbox bars are trimmed and near-black pixels ignored. A hue
    histogram weighted by saturation × brightness picks the dominant colour, then
-   richness and warm-white blending are applied (`screen_sync/color.py`).
-3. **Smoothing:** exponential easing, faster on hard scene cuts.
-4. **Bulb:** [tinytuya](https://github.com/jasonacox/tinytuya) sends the colour
-   over your LAN about 6 times a second, through the bulb's music-mode channel
-   (Tuya DP 28), which fades on the bulb itself and is built for rapid changes.
-   It can also use the normal colour channel (DP 24). Each bulb has its own
-   thread, rate limit and auto-reconnect. Its previous state is restored on
-   pause or quit.
+   richness and warm-white blending are applied (`screen_sync/color.py`). When two
+   colours are about equally strong, it stays with the one it has.
+3. **Smoothing:** the light moves like a weight on a spring that never bounces, so
+   it sets off gently and settles softly, even on a hard cut. Colours cross-fade
+   like two lamps, so blends stay rich instead of going dim half-way.
+4. **Bulb:** [tinytuya](https://github.com/jasonacox/tinytuya) sends the colour of
+   that very moment over your LAN up to 12 times a second, through the bulb's
+   music-mode channel (Tuya DP 28), which fades on the bulb itself and is built for
+   rapid changes. It can also use the normal colour channel (DP 24). Each bulb has
+   its own thread and auto-reconnect, and gets fewer colours if it can't confirm
+   them in time. Its previous state is restored on pause or quit.
 
 ## Development
 

@@ -28,9 +28,12 @@ CONTROL, STATUS, HEART_BEAT, DP_QUERY = 7, 8, 9, 10
 
 
 class FakeBulb:
-    def __init__(self, dev_id="fakebulb00000000001", key="0123456789abcdef", host="127.0.0.1", port=0, music=True):
+    def __init__(self, dev_id="fakebulb00000000001", key="0123456789abcdef", host="127.0.0.1", port=0, music=True,
+                 delay=0.0, confirms=True):
         self.dev_id = dev_id
         self.music = music  # False: ignore music mode without an error, like bulbs that lack it
+        self.delay = delay  # seconds it takes to carry out one command
+        self.confirms = confirms  # False: never confirm a colour
         self.key = key.encode("latin1")
         self.dps = {
             "20": True, "21": "white", "22": 800, "23": 500,
@@ -102,7 +105,10 @@ class FakeBulb:
                     raw, buf = buf[:16 + length], buf[16 + length:]
                     msg = mh.unpack_message(raw, no_retcode=True)
                     for reply in self._handle(msg):
-                        conn.sendall(self._pack(seq, *reply))
+                        try:
+                            conn.sendall(self._pack(seq, *reply))
+                        except OSError:
+                            return  # the app has hung up
                         seq += 1
 
     # ------------------------------------------------------------- protocol
@@ -131,8 +137,10 @@ class FakeBulb:
         if msg.cmd == HEART_BEAT:
             return [(HEART_BEAT, None, False)]
         if msg.cmd == CONTROL:
+            time.sleep(self.delay)
             req = self._decrypt(msg.payload)
             dps = req.get("dps", {})
+            colour_only = not dps.keys() - {"24", "28"}
             if not self.music:
                 dps = {dp: v for dp, v in dps.items() if dp != "28" and v != "music"}
             with self.lock:
@@ -140,6 +148,8 @@ class FakeBulb:
                 self.commands.append({"t": time.monotonic(), "dps": dict(dps)})
             if self.on_command:
                 self.on_command(dps)
+            if colour_only and not self.confirms:
+                return []
             return [(CONTROL, None, False), (STATUS, {"devId": self.dev_id, "dps": dps, "t": int(time.time())}, True)]
         return [(msg.cmd, None, False)]
 

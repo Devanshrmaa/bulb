@@ -279,9 +279,9 @@
       <summary>Advanced</summary>
       <div class="controls">
         <div class="control">
-          <label for="updates_per_second">Bulb updates per second <output data-for="updates_per_second"></output></label>
-          <input type="range" id="updates_per_second" data-setting="updates_per_second" min="1" max="15" step="0.5">
-          <small>Most bulbs are happy at 5–10. Lower it if a bulb lags or drops off.</small>
+          <label for="max_updates_per_second">Max bulb updates per second <output data-for="max_updates_per_second"></output></label>
+          <input type="range" id="max_updates_per_second" data-setting="max_updates_per_second" min="1" max="20" step="1">
+          <small>More is smoother. A bulb that can't keep up gets fewer by itself. Lower it if one still lags or drops off.</small>
         </div>
         <div class="control">
           <label for="capture_fps">Screen reads per second <output data-for="capture_fps"></output></label>
@@ -328,10 +328,10 @@
   let sendTimer = null;
 
   const PRESETS = {
-    movie:  { style: "vivid",   area: "edges", smoothness: 0.6,  saturation_boost: 1.25, follow_brightness: 0.85, max_brightness: 1.0, min_brightness: 0.03, updates_per_second: 6,  transition: "fade" },
-    gaming: { style: "vivid",   area: "full",  smoothness: 0.2,  saturation_boost: 1.35, follow_brightness: 0.6,  max_brightness: 1.0, min_brightness: 0.05, updates_per_second: 10, transition: "jump" },
-    chill:  { style: "natural", area: "full",  smoothness: 0.85, saturation_boost: 1.1,  follow_brightness: 0.5,  max_brightness: 0.6, min_brightness: 0.08, updates_per_second: 4,  transition: "fade" },
-    party:  { style: "vivid",   area: "full",  smoothness: 0.1,  saturation_boost: 1.7,  follow_brightness: 0.9,  max_brightness: 1.0, min_brightness: 0.02, updates_per_second: 12, transition: "jump" },
+    movie:  { style: "vivid",   area: "edges", smoothness: 0.6,  saturation_boost: 1.25, follow_brightness: 0.85, max_brightness: 1.0, min_brightness: 0.03, transition: "fade" },
+    gaming: { style: "vivid",   area: "full",  smoothness: 0.2,  saturation_boost: 1.35, follow_brightness: 0.6,  max_brightness: 1.0, min_brightness: 0.05, transition: "jump" },
+    chill:  { style: "natural", area: "full",  smoothness: 0.85, saturation_boost: 1.1,  follow_brightness: 0.5,  max_brightness: 0.6, min_brightness: 0.08, transition: "fade" },
+    party:  { style: "vivid",   area: "full",  smoothness: 0.1,  saturation_boost: 1.7,  follow_brightness: 0.9,  max_brightness: 1.0, min_brightness: 0.02, transition: "jump" },
   };
 
   const AREA_NAMES = { full: "Whole screen", edges: "Edges", center: "Centre", left: "Left", right: "Right", top: "Top", bottom: "Bottom" };
@@ -340,7 +340,7 @@
 
   const fmt = {
     saturation_boost: v => "×" + Number(v).toFixed(2),
-    updates_per_second: v => Number(v).toFixed(1) + "/s",
+    max_updates_per_second: v => Math.round(v) + "/s",
     capture_fps: v => Math.round(v) + "/s",
   };
   const pct = v => Math.round(v * 100) + "%";
