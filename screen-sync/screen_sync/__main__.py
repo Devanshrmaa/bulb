@@ -76,6 +76,30 @@ def _check_dependencies() -> None:
         sys.exit(msg)
 
 
+def _once(fn):
+    """Wrap fn so it runs at most once; a second caller waits until the first has finished."""
+    lock = threading.Lock()
+    ran = False
+
+    def wrapper() -> None:
+        nonlocal ran
+        with lock:
+            if ran:
+                return
+            ran = True
+            fn()
+
+    return wrapper
+
+
+def _wait(done: threading.Event) -> None:
+    try:
+        while not done.wait(0.5):
+            pass
+    except KeyboardInterrupt:
+        pass
+
+
 def _load_overrides(path: str) -> dict:
     try:
         with open(path, encoding="utf-8") as fh:
@@ -212,22 +236,27 @@ def main(argv=None) -> int:
     if hasattr(signal, "SIGTERM"):
         signal.signal(signal.SIGTERM, lambda *_: done.set())
 
+    @_once
+    def stop() -> None:
+        log.info("Stopping… restoring your lights")
+        if server is not None:
+            server.stop()
+        engine.shutdown(restore=True)
+        log.info("Bye!")
+
     if system.IS_MAC and not args.no_menubar and menubar.available():
         log.info("Ambient Sync is in your menu bar (◉). Quit from there to restore your lights.")
-        menubar.run(engine, server.url if server else None, data_dir(), done)
+        try:
+            # Quitting ends the process inside macOS, so the menu bar calls stop() itself.
+            menubar.run(engine, server.url if server else None, data_dir(), done, on_quit=stop)
+        except Exception:
+            log.exception("The menu-bar icon failed to start; use the control panel instead")
+            _wait(done)
     else:
         log.info("Press Ctrl+C here (or 'Stop & exit' in the panel) to stop and restore your lights.")
-        try:
-            while not done.wait(0.5):
-                pass
-        except KeyboardInterrupt:
-            pass
+        _wait(done)
 
-    log.info("Stopping… restoring your lights")
-    if server is not None:
-        server.stop()
-    engine.shutdown(restore=True)
-    log.info("Bye!")
+    stop()
     return 0
 
 
