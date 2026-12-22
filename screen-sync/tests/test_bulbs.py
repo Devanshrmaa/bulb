@@ -142,9 +142,9 @@ class OtherBulbTests(unittest.TestCase):
 
     def test_without_music_mode_uses_colour_mode(self):
         bulb = self.start(music=False)
-        self.assertTrue(wait_for(lambda: self.fake.dps["24"].startswith("000003e8") and self.fake.dps["21"] == "colour"),
-                        (bulb.snapshot(), self.fake.dps))
-        self.assertEqual((bulb.state, bulb.method), ("live", "colour"))
+        bulb.push((0.0, 0.0, 1.0))  # blue: the fake bulb starts out red
+        self.assertTrue(wait_for(lambda: self.fake.dps["24"] == "00f003e803e8"), (bulb.snapshot(), self.fake.dps))
+        self.assertEqual((bulb.state, bulb.method, self.fake.dps["21"]), ("live", "colour", "colour"))
         bulb.set_streaming(False)
         self.assertTrue(wait_for(lambda: self.fake.dps["21"] == "white"))
         self.assertEqual(self.fake.dps["22"], 800)
