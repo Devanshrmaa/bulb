@@ -10,11 +10,32 @@ if [ "$(uname)" != "Darwin" ]; then
   exit 1
 fi
 
-PY=${PYTHON:-python3}
+# Find Python 3.10+. python.org and Homebrew install python3.x; the python3 that
+# comes with Apple's command-line tools is 3.9, which is too old.
+new_enough() { "$1" -c 'import sys; sys.exit(sys.version_info < (3, 10))' 2>/dev/null; }
+PY=${PYTHON:-}
+if [ -z "$PY" ]; then
+  for cand in python3.14 python3.13 python3.12 python3.11 python3.10 python3; do
+    if command -v "$cand" >/dev/null 2>&1 && new_enough "$cand"; then
+      PY=$cand
+      break
+    fi
+  done
+fi
+if [ -z "$PY" ] || ! new_enough "$PY"; then
+  echo "Building Ambient Sync needs Python 3.10 or newer." >&2
+  echo "Install it from https://www.python.org/downloads/macos/ and run this again." >&2
+  exit 1
+fi
+echo "Using $("$PY" --version) from $(command -v "$PY")"
+
+if [ -d .build-venv ] && ! new_enough .build-venv/bin/python; then
+  rm -rf .build-venv  # made by an older Python
+fi
 if [ ! -d .build-venv ]; then
   "$PY" -m venv .build-venv
 fi
-packaging/macos/install-deps.sh .build-venv/bin/python -r packaging/macos/requirements-build.txt
+bash packaging/macos/install-deps.sh .build-venv/bin/python -r packaging/macos/requirements-build.txt
 
 .build-venv/bin/pyinstaller --noconfirm --clean packaging/macos/AmbientSync.spec
 
