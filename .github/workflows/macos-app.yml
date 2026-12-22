@@ -46,7 +46,17 @@ jobs:
         run: |
           pyinstaller --noconfirm --clean packaging/macos/AmbientSync.spec
           codesign --force --deep --sign - "dist/Ambient Sync.app"
-          lipo -archs "dist/Ambient Sync.app/Contents/MacOS/Ambient Sync"
+
+      - name: Check that every part runs on both kinds of Mac
+        run: |
+          find "dist/Ambient Sync.app" -type f -print0 | while IFS= read -r -d '' f; do
+            archs=$(lipo -archs "$f" 2>/dev/null) || continue  # not a program
+            case "$archs" in
+              *arm64*x86_64* | *x86_64*arm64*) ;;
+              *) echo "Only for $archs: $f"; exit 1 ;;
+            esac
+          done
+          codesign --verify --deep --all-architectures --verbose "dist/Ambient Sync.app"
 
       - name: Smoke-test the built app (talks to a fake bulb)
         env:

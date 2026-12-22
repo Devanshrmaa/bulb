@@ -3,7 +3,7 @@
 # build makes an app for both. Run it on an Intel Mac, after install-deps.sh:
 #   packaging/macos/universal-deps.sh path/to/python
 # Then build with TARGET_ARCH=universal2. That needs a Python from python.org, which is
-# made for both as well. PyInstaller stops if any part of the app isn't.
+# made for both as well.
 set -euo pipefail
 PY="$1"
 TMP=$(mktemp -d)

@@ -15,7 +15,8 @@ a = Analysis(
     # tinytuya prefers 'cryptography', but on Intel Macs pip builds it from
     # source against Homebrew's OpenSSL, which then fails to load inside the
     # bundle. PyCryptodomex is self-contained, so ship that instead.
-    excludes=["tkinter", "matplotlib", "PIL", "pytest", "cryptography"],
+    # mss.linux would bring along X11 libraries, which a Mac doesn't use.
+    excludes=["tkinter", "matplotlib", "PIL", "pytest", "cryptography", "mss.linux"],
     noarchive=False,
 )
 pyz = PYZ(a.pure)
