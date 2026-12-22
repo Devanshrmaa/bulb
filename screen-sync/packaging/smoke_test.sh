@@ -34,11 +34,13 @@ state() { curl -sf "http://127.0.0.1:$PORT/api/state"; }
 run_app() {
   local log="$1" wait_for="$2"
   shift 2
-  local mark rc=0
+  local mark rc=0 t0 panel_after=
   mark=$(wc -l < "$BULB_LOG")
+  t0=$(date +%s)
   "$BIN" --no-browser --port "$PORT" "$@" > "$log" 2>&1 &
   APP_PID=$!
   for _ in $(seq 1 90); do
+    if [ -z "$panel_after" ] && state >/dev/null 2>&1; then panel_after=$(( $(date +%s) - t0 )); fi
     if state | "$PY" -c "import json,sys; s=json.load(sys.stdin); sys.exit(0 if s['bulbs'] and s['bulbs'][0]['state']=='live' else 1)" 2>/dev/null \
         && grep -q "$wait_for" "$log"; then
       break
@@ -46,6 +48,9 @@ run_app() {
     if ! kill -0 "$APP_PID" 2>/dev/null; then echo "App exited early:"; cat "$log"; exit 1; fi
     sleep 1
   done
+  echo "control panel answered ${panel_after:-never}s after launch"
+  # A slow start leaves the user with no icon and no panel, wondering if it opened.
+  [ -n "$panel_after" ] && [ "$panel_after" -le 20 ] || { echo "Too slow to start:"; cat "$log"; exit 1; }
   state | "$PY" -c "
 import json, sys
 s = json.load(sys.stdin)
