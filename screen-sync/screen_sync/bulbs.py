@@ -1,9 +1,8 @@
 """Drive Tuya-based smart bulbs (Wipro, Havells DigiTap, ...) over the local network with tinytuya.
 
-Each bulb gets its own worker thread so a slow or offline bulb never stalls
-screen capture or the other bulbs. While syncing, it sends the colour of that
-very moment on an even beat, without waiting for each reply (``nowait=True``),
-but it holds back while a bulb still has earlier colours to carry out. By default
+While syncing, each bulb gets the colour of that very moment on an even beat,
+without waiting for each reply (``nowait=True``), but the app holds back while a
+bulb still has earlier colours to carry out. By default
 colours go to the bulb's *music mode* channel (DP 28 on most Tuya bulbs), built for
 rapid colour changes and fades smoothly between them. Bulbs without music mode
 get plain colour mode instead; the control panel can force either one.
@@ -17,7 +16,7 @@ import select
 import threading
 import time
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 try:
     import tinytuya
@@ -25,7 +24,8 @@ try:
 except ImportError:  # pragma: no cover - reported nicely at start-up
     tinytuya = None
 
-from .color import RGB, WARM_WHITE, Glide, to_hex
+from .color import AREAS, RGB, WARM_WHITE
+from .lights import Light
 
 log = logging.getLogger("screen_sync.bulbs")
 
@@ -69,19 +69,6 @@ class BulbConfig:
         return self.name or self.id[-6:]
 
 
-@dataclass
-class _Stats:
-    sends: deque = field(default_factory=lambda: deque(maxlen=64))
-
-    def mark(self) -> None:
-        self.sends.append(time.monotonic())
-
-    def rate(self, window: float = 2.0) -> float:
-        now = time.monotonic()
-        recent = [t for t in self.sends if now - t <= window]
-        return len(recent) / window
-
-
 def _error_text(res: dict) -> str:
     code = str(res.get("Err", ""))
     text = str(res.get("Error", "unknown error"))
@@ -89,88 +76,39 @@ def _error_text(res: dict) -> str:
     return f"{text} (code {code}): {hint}" if hint else f"{text} (code {code})"
 
 
-class Bulb:
-    """One bulb, one thread. ``glide`` holds the colour to show while streaming.
-    Thread-safe public methods: set_streaming, request_test, snapshot, shutdown."""
+class Bulb(Light):
+    """One Wi-Fi bulb."""
 
+    kind = "bulb"
+    CHOICES = {"area": (None, *AREAS), "method": METHODS}
     HEARTBEAT_EVERY = 9.0
     REASSERT_MODE_EVERY = 20.0
     MAX_PENDING = 2      # commands a bulb may still be working on before it gets another colour
     REPLY_TIMEOUT = 0.5  # stop waiting for confirmations after this long
 
     def __init__(self, cfg: BulbConfig, get_settings) -> None:
-        self.cfg = cfg
-        self.glide = Glide()
-        self._get_settings = get_settings
-        self._wake = threading.Event()
-        self._stop = threading.Event()
-        self._thread: threading.Thread | None = None
+        super().__init__(cfg, get_settings)
         self._dev = None
-        self._want_stream = False
-        self._streaming = False
         self._restore: dict = {}
-        self._restore_on_exit = True
-        self._test_requested = False
-        self._method_override: str | None = None
+        self._picked_for: str | None = None  # the "method" setting that self.method was picked for
         self._music_ok: bool | None = None  # None until the bulb has shown whether it has music mode
-        self._next_send_at = 0.0
-        self._last_send_at = 0.0
         self._inbox = b""
         self._pending: deque[str] = deque()  # commands the bulb hasn't confirmed yet: "mode" or "colour"
         self._confirms: bool | None = None  # does it confirm colours? None until the first one shows it
         self._last_activity = 0.0
         self._last_mode_at = 0.0
-        self._last_sent: RGB | None = None
-        self._stats = _Stats()
-        self.state = "idle"
-        self.error = ""
         self.method: str | None = None
         self.bulb_type: str | None = None
         self.address = cfg.ip
         self.version = cfg.version
 
-    # ------------------------------------------------------------------ API
-    def start(self) -> None:
-        if self._thread is None:
-            self._thread = threading.Thread(target=self._run, name=f"bulb-{self.cfg.label}", daemon=True)
-            self._thread.start()
-
-    def set_streaming(self, on: bool) -> None:
-        self._want_stream = on
-        self._wake.set()
-
-    def set_method(self, method: str) -> None:
-        if method not in METHODS:
-            raise ValueError(f"method must be one of {METHODS}")
-        self.cfg.method = method
-        self._method_override = method
-        self._wake.set()
-
-    def request_test(self) -> None:
-        self._test_requested = True
-        self._wake.set()
-
-    def shutdown(self, restore: bool = True, timeout: float = 6.0) -> None:
-        self._restore_on_exit = restore
-        self._stop.set()
-        self._wake.set()
-        if self._thread is not None:
-            self._thread.join(timeout)
-
     def snapshot(self) -> dict:
         return {
-            "id": self.cfg.id,
-            "name": self.cfg.label,
-            "state": self.state,
-            "error": self.error,
+            **super().snapshot(),
             "method": self.method,
-            "configured_method": self.cfg.method,
             "bulb_type": self.bulb_type,
             "address": self.address,
             "version": self.version,
-            "area": self.cfg.area,
-            "rate": round(self._stats.rate(), 1),
-            "colour": to_hex(self._last_sent) if self._last_sent else None,
         }
 
     # -------------------------------------------------------------- worker
@@ -241,7 +179,7 @@ class Bulb:
 
     def _pick_method(self, dev) -> str:
         dps = dev.dpset
-        wanted = self.cfg.method
+        wanted = self._picked_for = self.cfg.method
         if wanted == "music" and dps.get("music"):
             return "music"
         if wanted == "colour" and dps.get("colour"):
@@ -262,8 +200,7 @@ class Bulb:
         if self._stop.is_set():
             return
 
-        if self._method_override is not None:
-            self._method_override = None
+        if self.cfg.method != self._picked_for:
             new_method = self._pick_method(self._dev)
             if new_method != self.method:
                 self.method = new_method
@@ -465,7 +402,7 @@ class Bulb:
         if self._confirms is not False:
             self._pending.append("colour")
         self._last_sent = (r, g, b)
-        self._last_send_at = self._last_activity = time.monotonic()
+        self._last_activity = time.monotonic()
         self._stats.mark()
 
     def _begin_stream(self) -> None:

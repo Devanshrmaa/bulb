@@ -1,4 +1,4 @@
-"""The capture -> colour -> bulbs loop."""
+"""The capture -> colour -> lights loop."""
 
 from __future__ import annotations
 
@@ -7,10 +7,10 @@ import threading
 import time
 from dataclasses import asdict, replace
 
-from .bulbs import Bulb
 from .capture import ScreenGrabber
 from .color import Analysis, Glide, analyse, to_hex
 from .config import SyncSettings
+from .lights import Light
 
 log = logging.getLogger("screen_sync.engine")
 
@@ -18,9 +18,9 @@ PREVIEW_FPS = 4.0  # screen reads per second while paused (panel preview only)
 
 
 class Engine:
-    def __init__(self, settings: SyncSettings, bulbs: list[Bulb], grabber_factory=ScreenGrabber) -> None:
+    def __init__(self, settings: SyncSettings, bulbs: list[Light], grabber_factory=ScreenGrabber) -> None:
         self.settings = settings
-        self.bulbs = bulbs
+        self.bulbs = bulbs  # every light, LED strips too
         self._grabber_factory = grabber_factory
         self._syncing = False
         self._stop = threading.Event()
@@ -51,17 +51,19 @@ class Engine:
             b.set_streaming(self._syncing)
         log.info("sync %s", "started" if on else "paused (lights restored)")
 
-    def set_bulbs(self, bulbs: list[Bulb]) -> None:
-        """Swap in a new set of bulbs (after the in-app setup found them)."""
+    def set_bulbs(self, bulbs: list[Light]) -> None:
+        """Swap in a new set of lights. The ones that stay carry on undisturbed."""
         old, self.bulbs = self.bulbs, list(bulbs)
         for b in old:
-            b.shutdown(restore=True)
+            if b not in self.bulbs:
+                b.shutdown(restore=True)
         for b in self.bulbs:
-            b.start()
-            b.set_streaming(self._syncing)
-        log.info("now driving %d bulb(s)", len(self.bulbs))
+            if b not in old:
+                b.start()
+                b.set_streaming(self._syncing)
+        log.info("now driving %d light(s)", len(self.bulbs))
 
-    def find_bulb(self, bulb_id: str) -> Bulb | None:
+    def find_bulb(self, bulb_id: str) -> Light | None:
         return next((b for b in self.bulbs if b.cfg.id == bulb_id), None)
 
     def shutdown(self, restore: bool = True) -> None:

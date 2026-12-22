@@ -109,7 +109,7 @@ class BulbTests(unittest.TestCase):
         self.assertEqual(len(self.fake.music_colours()), 1)
 
     def test_colour_method(self):
-        self.bulb.set_method("colour")
+        self.bulb.choose("method", "colour")
         self.bulb.set_streaming(True)
         self.assertTrue(wait_for(lambda: self.bulb.state == "live" and self.bulb.method == "colour"))
         show(self.bulb, (0.0, 1.0, 0.0))

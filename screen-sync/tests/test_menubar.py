@@ -91,7 +91,7 @@ class MenuBarTests(unittest.TestCase):
         def on_run(app):
             titles = [i.title for i in app.menu if i is not None]
             self.assertIn("Open Control Panel…", titles)
-            self.assertEqual(app.status_item.title, "Syncing 1 of 1 bulb(s)")
+            self.assertEqual(app.status_item.title, "Syncing 1 of 1 light(s)")
             self.assertEqual(app.title, "◉")
             app.toggle_item.callback(app.toggle_item)  # Pause
             self.assertFalse(engine.syncing)

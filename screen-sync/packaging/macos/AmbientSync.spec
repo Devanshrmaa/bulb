@@ -11,7 +11,7 @@ a = Analysis(
     [os.path.join(ROOT, "ambient.py")],
     pathex=[ROOT],
     datas=[(os.path.join(ROOT, "screen_sync", "panel.html"), "screen_sync")],
-    hiddenimports=["rumps", "AppKit", "WebKit", "Cryptodome.Cipher.AES"],
+    hiddenimports=["rumps", "AppKit", "WebKit", "CoreBluetooth", "libdispatch", "Cryptodome.Cipher.AES"],
     # tinytuya prefers 'cryptography', but on Intel Macs pip builds it from
     # source against Homebrew's OpenSSL, which then fails to load inside the
     # bundle. PyCryptodomex is self-contained, so ship that instead.
@@ -47,6 +47,8 @@ app = BUNDLE(
         "NSHighResolutionCapable": True,
         # macOS 15+ asks before an app talks to devices on your Wi-Fi.
         "NSLocalNetworkUsageDescription": "Ambient Sync sends colours to your smart bulbs on your home Wi-Fi.",
+        # Without this one, macOS ends an app that uses Bluetooth.
+        "NSBluetoothAlwaysUsageDescription": "Ambient Sync uses Bluetooth to send colours to your LED strip.",
         "NSAppleEventsUsageDescription": "Ambient Sync opens links in your browser.",
         # The window shows a page that the app itself serves on this Mac, over plain http.
         "NSAppTransportSecurity": {"NSAllowsLocalNetworking": True},

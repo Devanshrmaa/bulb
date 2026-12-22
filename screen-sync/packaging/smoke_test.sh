@@ -6,7 +6,8 @@
 # the bulb when told to quit. On macOS it does it all again as the user gets it:
 # with the menu-bar icon and the control panel in its own window, where quitting
 # ends the process inside macOS's terminate step. Set SCREENSHOT to a .png path
-# to save a picture of that window.
+# to save a picture of that window. Last, it looks for LED strips: there are none
+# here, and maybe no Bluetooth, but it has to say so instead of crashing.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -105,5 +106,17 @@ if [ "$(uname)" = Darwin ]; then
   if kill -0 "$OLD_PID" 2>/dev/null; then echo "The old copy is still running:"; cat "$HOME_DIR/old.log"; exit 1; fi
   grep -q "taking over from it" "$HOME_DIR/new.log"
   grep -q "Bye!" "$HOME_DIR/old.log"
+
+  echo "--- looking for LED strips over Bluetooth"
+  # Started with "open", so that macOS treats it as an app of its own: it then ends an app
+  # that uses Bluetooth without saying why in its Info.plist. "open" may complain that the
+  # app was gone too soon, so only what the app wrote counts.
+  : > "$HOME_DIR/strips.log"
+  open -n -W --stdout "$HOME_DIR/strips.log" --stderr "$HOME_DIR/strips.log" \
+    "${BIN%/Contents/MacOS/*}" --args --find-strips || true
+  cat "$HOME_DIR/strips.log"
+  if ! grep -qE "^  (✓|✗|No LED strip)" "$HOME_DIR/strips.log" || grep -qE "Traceback|package is missing" "$HOME_DIR/strips.log"; then
+    echo "The search for strips broke"; exit 1
+  fi
 fi
 echo "Smoke test passed."

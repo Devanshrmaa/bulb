@@ -1,19 +1,20 @@
-# Ambient Sync: your screen's colours on your Wipro smart bulb
+# Ambient Sync: your screen's colours on your smart lights
 
 Ambient Sync reads your screen about 20 times a second. It picks the colour that
-matters (the dominant, vivid one, not a muddy average) and glides your Wipro
-smart bulb to it. A sunset turns the room orange, an underwater scene turns it
-blue, and a dark scene dims the bulb. When you pause or quit, the bulb goes back
-to how it was.
+matters (the dominant, vivid one, not a muddy average) and glides your lights to
+it. A sunset turns the room orange, an underwater scene turns it blue, and a dark
+scene dims the lights. When you pause or quit, your bulbs go back to how they were.
 
 - Works with **Wipro Next / Wipro smart Wi-Fi colour bulbs**. They run on Tuya's
   platform, so other Tuya colour bulbs work too.
-- Talks to the bulb **directly over your home Wi-Fi**, with no cloud in the loop,
-  so it reacts quickly.
+- Works with **Bluetooth LED strips** that use the **Magic-Lantern** app, or a
+  similar one like Lotus Lantern.
+- Talks to your lights **directly**, over your home Wi-Fi or Bluetooth, with no
+  cloud in the loop, so it reacts quickly.
 - **Mac app** with its own window and menu-bar icon, plus Windows and Linux.
 - A **control panel** (in your browser on Windows and Linux): live colour preview, moods (Movie, Gaming,
   Chill, Party), brightness, smoothness, colour richness, and screen area.
-- Two bulbs? Give one the **left** of the screen and the other the **right**.
+- Two lights? Give one the **left** of the screen and the other the **right**.
 
 > **Why not OpenBDRE?** `WiproOpenSource/openbdre` is Wipro's big-data / Hadoop
 > ETL framework. It has nothing for smart bulbs, so this app uses
@@ -53,12 +54,13 @@ That makes `dist/Ambient Sync.app` for your Mac's own chip, and a zip you can sh
 An app you build yourself opens straight away, without the "can't verify the
 developer" step.
 
-**The two permissions macOS asks for**, both needed:
+**The permissions macOS asks for:**
 
 | Permission | Why | Where |
 | --- | --- | --- |
 | **Screen Recording** | To see the colours on your screen. Without it, macOS only shows the app your wallpaper. | System Settings → Privacy & Security → Screen Recording → turn on **Ambient Sync**, then quit and reopen it |
 | **Local Network** (macOS 15+) | To talk to the bulb on your Wi-Fi | Click **Allow** when asked, or System Settings → Privacy & Security → Local Network |
+| **Bluetooth** | To talk to an LED strip. It only asks once you add one. | Click **Allow** when asked, or System Settings → Privacy & Security → Bluetooth |
 
 The control panel is the app's window. Close it and Ambient Sync keeps syncing from
 the **menu bar** (◉ while syncing, ○ when paused); open the app again to bring the
@@ -145,7 +147,34 @@ connect) or give each bulb part of the screen, copy `config.example.json` to
 
 ---
 
-## 3. Use it
+## 3. Add a Bluetooth LED strip (optional)
+
+This is for strips you control with the **Magic-Lantern** app, or a similar one like
+**Lotus Lantern**. On Bluetooth they're called something like `MELK-OA21`,
+`ELK-BLEDOM` or `LEDBLE`. There's no account or key to fetch:
+
+1. Switch the strip on, near the computer.
+2. Close the strip's app on your phone, or turn the phone's Bluetooth off. A strip
+   talks to one app at a time.
+3. In the control panel, click **Add LED strip → Search**. On a Mac, click **Allow**
+   when it asks about Bluetooth.
+4. Click **Add** next to your strip, then **Test** on its card. It should flash red,
+   green, then blue. If the colours come in another order, change **Colour order**.
+
+The whole strip shows one colour at a time. A strip can't tell the app what it was
+showing before, so its card has **When paused**: soft warm white, off, or the last
+colour. About 10 seconds after you pause, the app lets go of the strip, so you can
+use it from your phone again.
+
+> **A strip that isn't smart** (just a remote control, or only a plug) has no
+> Bluetooth or Wi-Fi, so no app can reach it. If it's a low-voltage colour strip with
+> four wires (+, R, G, B), you can swap its little control box for a Bluetooth one of
+> the same voltage, sold as "ELK-BLEDOM" or for the Lotus Lantern app. Don't open or
+> rewire a strip that plugs straight into the mains.
+
+---
+
+## 4. Use it
 
 - **Moods:** **Movie** (edges, smooth fades), **Gaming** (fast), **Chill** (soft,
   slow, dimmer) and **Party** (punchy, instant).
@@ -157,7 +186,7 @@ connect) or give each bulb part of the screen, copy `config.example.json` to
   sets how dim it can get. The bulb never switches off.
 - **Warm white for grey scenes:** documents and black-and-white films get a cosy
   warm light instead of a cold blue-white.
-- **Test** on a bulb card flashes it red, green, blue. **Pause** puts your normal
+- **Test** on a light's card flashes it red, green, blue. **Pause** puts your normal
   light back.
 - Black bars on films are ignored automatically.
 
@@ -174,6 +203,8 @@ in a lamp pointing at the wall, not straight at your eyes.
 | *Can't reach the bulb* / *not found on the network* | The computer and bulb must be on the same Wi-Fi network (not a guest network). On a Mac, allow **Local Network**. Give the bulb a fixed IP in your router and put it in `config.json`. |
 | Bulb connects but the colour doesn't change | In the bulb card set **Control** to **Colour mode**. Bulbs without music mode are switched to it automatically, but a few accept music mode and then ignore the colours. |
 | *This bulb only does white light* | It has no colour LEDs, so it can't follow the screen. |
+| LED strip isn't found, or *Can't reach the strip* | Switch it on, bring it closer, and close its app on every phone: while a phone is connected, the strip is invisible to others. |
+| LED strip shows the wrong colours | Change **Colour order** on its card until **Test** flashes red, green, then blue. |
 | Preview is black while a streaming app plays | That app blocks screen capture (DRM). Turn off **hardware acceleration** in your browser, or play local videos in VLC. |
 | Mac: colours never change / match the wallpaper | Allow **Screen Recording** for Ambient Sync, then quit and reopen it. |
 | Colours change in steps | Raise **Smoothness**, and set **Advanced → Bulb transition** to *Fade*. |
@@ -194,6 +225,7 @@ python ambient.py --test          # flash each bulb red/green/blue and exit
 python ambient.py --paused        # start paused
 python ambient.py --dry-run       # no bulbs: just preview the colour
 python ambient.py --no-ui         # no control panel, sync until Ctrl+C
+python ambient.py --find-strips   # list the Bluetooth LED strips nearby
 python ambient.py --list-monitors # which screens can be captured
 python ambient.py --help          # everything else
 ```
@@ -215,6 +247,9 @@ python ambient.py --help          # everything else
    rapid changes. It can also use the normal colour channel (DP 24). Each bulb has
    its own thread and auto-reconnect, and gets fewer colours if it can't confirm
    them in time. Its previous state is restored on pause or quit.
+5. **LED strip:** [bleak](https://github.com/hbldh/bleak) sends the same glide over
+   Bluetooth, up to 24 times a second, because a strip doesn't fade by itself
+   (`screen_sync/strips.py`).
 
 ## Development
 
@@ -226,4 +261,5 @@ packaging/smoke_test.sh path/to/built/binary  # end-to-end check of a packaged a
 
 The tests need no hardware: `tests/fake_bulb.py` is a small fake Tuya bulb that
 speaks the real local protocol. Run it by hand (`python tests/fake_bulb.py`) to
-watch colours arrive in your terminal.
+watch colours arrive in your terminal. `tests/fake_strip.py` stands in for a strip
+and for the computer's Bluetooth.

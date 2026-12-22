@@ -20,6 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from .bulbs import METHODS, TRANSITIONS
 from .color import AREAS, STYLES
 from .paths import resource
+from .strips import ORDERS, RESTS
 
 log = logging.getLogger("screen_sync.server")
 
@@ -84,12 +85,13 @@ def claim_port(start, port: int, timeout: float = 15.0):
 
 class PanelServer:
     def __init__(self, engine, port: int, *, on_settings_changed, on_quit, info=None,
-                 on_cloud_setup=None, on_open=None, setup_errors=()) -> None:
+                 setup=None, on_open=None, setup_errors=()) -> None:
         self.engine = engine
         self.on_settings_changed = on_settings_changed
         self.on_quit = on_quit
         self.info = info or (lambda: {})
-        self.on_cloud_setup = on_cloud_setup
+        # What each POST /api/setup/<name> calls: request -> additions to the reply.
+        self.setup = {f"/api/setup/{name}": step for name, step in (setup or {}).items()}
         self.on_open = on_open
         self.setup_errors = tuple(setup_errors)
         self._setup_lock = threading.Lock()
@@ -112,6 +114,7 @@ class PanelServer:
         data["choices"] = {
             "areas": list(AREAS), "styles": list(STYLES),
             "transitions": list(TRANSITIONS), "methods": list(METHODS),
+            "rests": list(RESTS), "orders": list(ORDERS),
         }
         return data
 
@@ -183,13 +186,14 @@ class PanelServer:
                         return
                     elif self.path == "/api/open" and server.on_open:
                         server.on_open(str(body.get("what", "")))
-                    elif self.path == "/api/setup/cloud" and server.on_cloud_setup:
+                    elif self.path in server.setup:
                         if not server._setup_lock.acquire(blocking=False):
                             return self._error(HTTPStatus.CONFLICT, "setup is already running")
                         try:
-                            extra = server.on_cloud_setup(body)
+                            extra = server.setup[self.path](body)
                         except server.setup_errors as exc:
-                            return self._error(HTTPStatus.BAD_REQUEST, str(exc))
+                            return self._json({"error": str(exc), "fix": getattr(exc, "fix", "")},
+                                              HTTPStatus.BAD_REQUEST)
                         finally:
                             server._setup_lock.release()
                     elif self.path.startswith("/api/bulbs/"):
@@ -201,14 +205,9 @@ class PanelServer:
                         if action == "test":
                             bulb.request_test()
                         elif action == "":
-                            if "area" in body:
-                                area = body["area"] or None
-                                if area is not None and area not in AREAS:
-                                    raise ValueError(f"area must be one of {', '.join(AREAS)}")
-                                bulb.cfg.area = area
-                            if "method" in body:
-                                bulb.set_method(str(body["method"]))
-                            server.on_settings_changed()  # remember per-bulb choices
+                            for name, value in body.items():
+                                bulb.choose(name, value)
+                            server.on_settings_changed()  # remember each light's choices
                         else:
                             return self._error(HTTPStatus.NOT_FOUND, "unknown action")
                     else:

@@ -81,7 +81,7 @@ class AppTests(unittest.TestCase):
             return {"found": ["Lamp"], "note": ""}
 
         self.server = PanelServer(self.engine, 0, on_settings_changed=self._saved, on_quit=self.quit.set,
-                                  info=lambda: {"source": "config.json"}, on_cloud_setup=on_setup,
+                                  info=lambda: {"source": "config.json"}, setup={"cloud": on_setup},
                                   on_open=lambda what: None, setup_errors=(SetupError,))
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.engine.start(syncing=True)
@@ -138,8 +138,10 @@ class AppTests(unittest.TestCase):
     def test_bulb_area_change_is_saved(self):
         status, st = self.call(f"/api/bulbs/{self.fake.dev_id}", {"area": "left"})
         self.assertEqual(status, 200)
-        self.assertEqual(st["bulbs"][0]["area"], "left")
+        self.assertEqual(st["bulbs"][0]["choices"]["area"], "left")
         self.assertEqual(self.saved, 1)
+        for wrong in ({"area": "nowhere"}, {"rest": "off"}, {"id": "x"}):  # only the settings on its card
+            self.assertEqual(self.call(f"/api/bulbs/{self.fake.dev_id}", wrong)[0], 400)
         status, _ = self.call("/api/bulbs/nope/test", {})
         self.assertEqual(status, 404)
 

@@ -242,14 +242,18 @@ class Glide:
             if self._pos is None:
                 self._pos = goal
 
-    def now(self, at: float | None = None) -> RGB | None:
-        """The colour to show right now, or None before the first ``aim``."""
+    def now(self, at: float | None = None, linear: bool = False) -> RGB | None:
+        """The colour to show right now, or None before the first ``aim``.
+
+        That's a screen colour, which bulbs understand. ``linear`` gives how much light
+        each LED should give instead, for lights that take the numbers literally.
+        """
         with self._lock:
             self._advance(at)
             if self._pos is None:
                 return None
             r, g, b, level = (_clamp(float(c)) for c in self._pos)
-        k = 1.0 / self.GAMMA
+        k = 1.0 if linear else 1.0 / self.GAMMA
         return (r ** k * level, g ** k * level, b ** k * level)
 
     def _advance(self, at: float | None) -> None:

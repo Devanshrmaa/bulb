@@ -62,7 +62,9 @@ jobs:
         env:
           SCREENSHOT: ${{ github.workspace }}/screen-sync/dist/window.png
         run: |
-          /usr/libexec/PlistBuddy -c "Print :NSLocalNetworkUsageDescription" "dist/Ambient Sync.app/Contents/Info.plist"
+          for key in NSLocalNetworkUsageDescription NSBluetoothAlwaysUsageDescription; do
+            /usr/libexec/PlistBuddy -c "Print :$key" "dist/Ambient Sync.app/Contents/Info.plist"
+          done
           packaging/smoke_test.sh "dist/Ambient Sync.app/Contents/MacOS/Ambient Sync"
 
       - uses: actions/upload-artifact@v5

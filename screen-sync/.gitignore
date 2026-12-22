@@ -1,6 +1,7 @@
 # Your bulb keys and personal settings: never commit these.
 config.json
 devices.json
+strips.json
 tinytuya.json
 tuya-raw.json
 snapshot.json
