@@ -72,6 +72,10 @@ def _delegate_class():
         def webView_didFailProvisionalNavigation_withError_(self, _view, _navigation, error):
             self.owner._failed(str(error.localizedDescription()))
 
+        def webViewWebContentProcessDidTerminate_(self, view):
+            log.warning("macOS stopped the control panel's page; loading it again")
+            view.reload()  # otherwise the window stays blank
+
         def webView_decidePolicyForNavigationAction_decisionHandler_(self, _view, action, decide):
             url = action.request().URL()
             inside = is_inside(str(url.absoluteString()), self.owner.url)

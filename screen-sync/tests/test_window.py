@@ -2,6 +2,7 @@
 
 import http.server
 import os
+import socket
 import sys
 import threading
 import time
@@ -52,12 +53,14 @@ class RealWindowTests(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
 
-    def spin(self, pred, timeout=20):
+    def spin(self, what, pred, timeout=45):  # the first web view on a fresh Mac can be slow to start
         from Foundation import NSDate, NSRunLoop
-        end = time.monotonic() + timeout
-        while not pred() and time.monotonic() < end:
+        start = time.monotonic()
+        while not pred() and time.monotonic() - start < timeout:
             NSRunLoop.currentRunLoop().runUntilDate_(NSDate.dateWithTimeIntervalSinceNow_(0.05))
-        return pred()
+        ok = bool(pred())
+        print(f"[{what}: {'yes' if ok else 'NO'}, {time.monotonic() - start:.1f}s]", file=sys.stderr, flush=True)
+        return ok
 
     def test_popups_links_paste_and_closing(self):
         import AppKit
@@ -65,7 +68,7 @@ class RealWindowTests(unittest.TestCase):
         panel = window.PanelWindow(f"http://127.0.0.1:{self.server.server_port}/", on_fail=lambda: self.failed.append(1))
         panel.show()
         self.addCleanup(panel._window.orderOut_, None)
-        self.assertTrue(self.spin(lambda: self.opened and str(panel.view.title()) == "confirmed:true"),
+        self.assertTrue(self.spin("page ran", lambda: self.opened and str(panel.view.title()) == "confirmed:true"),
                         (str(panel.view.title()), self.asked, self.opened, self.failed))
         self.assertEqual(self.asked, [("hello", False), ("sure?", True)])
         self.assertEqual(self.opened, ["https://iot.tuya.com/"])  # in the browser, and the panel stays put
@@ -78,17 +81,26 @@ class RealWindowTests(unittest.TestCase):
 
         first = panel._window
         first.performClose_(None)
-        self.assertTrue(self.spin(lambda: app.activationPolicy() == AppKit.NSApplicationActivationPolicyAccessory))
+        self.assertTrue(self.spin("Dock icon gone", lambda: app.activationPolicy()
+                                  == AppKit.NSApplicationActivationPolicyAccessory))
         self.assertFalse(first.isVisible())
         panel.show()
         self.assertTrue(first.isVisible())
         self.assertIs(panel._window, first)
 
+        self.asked.clear()
+        panel._delegate.webViewWebContentProcessDidTerminate_(panel.view)
+        self.assertTrue(self.spin("page reloaded", lambda: len(self.asked) == 2))
+
     def test_unreachable_page_reports_failure(self):
-        panel = window.PanelWindow("http://127.0.0.1:9/", on_fail=lambda: self.failed.append(1))
+        with socket.socket() as s:  # find a port that nothing listens on
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        panel = window.PanelWindow(f"http://127.0.0.1:{port}/", on_fail=lambda: self.failed.append(1))
         panel.show()
         self.addCleanup(panel._window.orderOut_, None)
-        self.assertTrue(self.spin(lambda: self.failed))
+        self.assertTrue(self.spin("failure reported", lambda: self.failed),
+                        f"loading={panel.view.isLoading()} url={panel.view.URL()}")
 
 
 if __name__ == "__main__":

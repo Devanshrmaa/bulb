@@ -23,7 +23,8 @@ export AMBIENT_SYNC_HOME="$HOME_DIR"
 "$PY" -u tests/fake_bulb.py --port "$BULB_PORT" > "$BULB_LOG" 2>&1 &
 BULB_PID=$!
 APP_PID=
-trap 'kill $BULB_PID $APP_PID 2>/dev/null || true' EXIT
+OLD_PID=
+trap 'kill $BULB_PID $APP_PID $OLD_PID 2>/dev/null || true' EXIT
 cat > "$HOME_DIR/config.json" <<JSON
 {"bulbs": [{"name": "Smoke bulb", "id": "fakebulb00000000001", "key": "0123456789abcdef",
             "ip": "127.0.0.1", "version": 3.3, "port": $BULB_PORT}]}
@@ -81,7 +82,7 @@ run_app "$HOME_DIR/app.log" "Control panel:" --no-menubar --no-browser
 
 # Opening the app again while it runs must bring its window back, not do nothing.
 check_window() {
-  [ -z "${SCREENSHOT:-}" ] || { sleep 2; screencapture -x "$SCREENSHOT"; }
+  [ -z "${SCREENSHOT:-}" ] || { sleep 2; screencapture -x "$SCREENSHOT" || echo "(no screenshot)"; }
   open "${BIN%/Contents/MacOS/*}"
   for _ in $(seq 1 20); do
     [ "$(grep -c "Showing the control panel window" "$1")" -ge 2 ] && return
@@ -93,5 +94,14 @@ if [ "$(uname)" = Darwin ]; then
   echo "--- as a Mac app: menu-bar icon and window"
   BEFORE_QUIT=check_window run_app "$HOME_DIR/app-window.log" "Control panel window is up"
   if grep -q "Traceback" "$HOME_DIR/app-window.log"; then echo "Errors in the log"; exit 1; fi
+
+  echo "--- opening a new copy while the old one still runs, as after an update"
+  "$BIN" --no-browser --port "$PORT" > "$HOME_DIR/old.log" 2>&1 &
+  OLD_PID=$!
+  for _ in $(seq 1 60); do grep -q "Menu bar icon is up" "$HOME_DIR/old.log" && break; sleep 0.5; done
+  run_app "$HOME_DIR/new.log" "Control panel window is up"
+  if kill -0 "$OLD_PID" 2>/dev/null; then echo "The old copy is still running:"; cat "$HOME_DIR/old.log"; exit 1; fi
+  grep -q "taking over from it" "$HOME_DIR/new.log"
+  grep -q "Bye!" "$HOME_DIR/old.log"
 fi
 echo "Smoke test passed."
