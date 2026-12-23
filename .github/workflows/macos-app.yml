@@ -71,6 +71,9 @@ jobs:
           done
           packaging/smoke_test.sh "dist/Ambient Sync.app/Contents/MacOS/Ambient Sync"
 
+      - name: App Nap (temporary)
+        run: packaging/macos/nap_tmp.sh || true
+
       - uses: actions/upload-artifact@v5
         if: always()
         with:
@@ -119,6 +122,9 @@ jobs:
         run: |
           ditto -x -k dist/Ambient-Sync-macOS.zip dist
           packaging/smoke_test.sh "dist/Ambient Sync.app/Contents/MacOS/Ambient Sync"
+
+      - name: App Nap (temporary)
+        run: packaging/macos/nap_tmp.sh || true
 
       - uses: actions/upload-artifact@v5
         if: always()
