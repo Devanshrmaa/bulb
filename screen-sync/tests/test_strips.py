@@ -113,6 +113,21 @@ class StripTestCase(unittest.TestCase):
         return strip
 
 
+    @staticmethod
+    def lateness(strip):
+        """Returns a list that fills up with how much too late the strip's thread was woken each time."""
+        late, wait = [], strip._wake.wait
+
+        def timed_wait(seconds):
+            start = time.monotonic()
+            called = wait(seconds)
+            late.append(0.0 if called else time.monotonic() - start - seconds)
+            return called
+
+        strip._wake.wait = timed_wait
+        return late
+
+
 class StripTests(StripTestCase):
     def setUp(self):
         self.fake = FakeStrip()
@@ -147,13 +162,15 @@ class StripTests(StripTestCase):
     def test_glides_in_small_even_steps(self):
         strip = self.syncing(self.fake)
         self.assertTrue(wait_for(lambda: self.last() == (255, 0, 0)))
+        late = self.lateness(strip)
         time.sleep(0.2)
         start = time.monotonic()
         aim(strip.glide, (0.0, 0.0, 1.0), 0.6)
         self.assertTrue(wait_for(lambda: self.last()[2] > 245, 8))
         sent = [(when, r / 255, b / 255) for when, (r, _, b) in self.fake.colours if when >= start]
-        usual_gap = statistics.median(later[0] - sooner[0] for sooner, later in zip(sent, sent[1:]))
-        self.assertLess(usual_gap, 0.065)  # 42 ms, twice as often as a bulb
+        # 42 ms apart, twice as often as a bulb. Some machines end every wait late, which isn't up to the strip.
+        gap = statistics.median(later[0] - sooner[0] for sooner, later in zip(sent, sent[1:]))
+        self.assertLess(gap - statistics.median(late), 0.065, f"{gap=:.3f}, late={statistics.median(late):.3f}")
         # A colour is worked out after the one before it arrived, and arrives a bit later itself. So the light
         # can't have moved further between two colours than in the time from the one before them to the last.
         sent = [(start, 1.0, 0.0)] * 2 + sent

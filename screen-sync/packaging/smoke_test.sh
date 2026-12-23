@@ -6,8 +6,9 @@
 # the bulb when told to quit. On macOS it does it all again as the user gets it:
 # with the menu-bar icon and the control panel in its own window, where quitting
 # ends the process inside macOS's terminate step. Set SCREENSHOT to a .png path
-# to save a picture of that window. Last, it looks for LED strips: there are none
-# here, and maybe no Bluetooth, but it has to say so instead of crashing.
+# to save a picture of that window. Then it opens the app like a user does and puts
+# another app in front. Last, it looks for LED strips: there are none here, and maybe
+# no Bluetooth, but it has to say so instead of crashing.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -32,6 +33,26 @@ cat > "$HOME_DIR/config.json" <<JSON
 JSON
 
 state() { curl -sf "http://127.0.0.1:$PORT/api/state"; }
+post() { curl -sf -X POST -H 'Content-Type: application/json' -d "$2" "http://127.0.0.1:$PORT$1" >/dev/null; }
+live() { state | "$PY" -c "import json,sys; s=json.load(sys.stdin); sys.exit(0 if s['bulbs'] and s['bulbs'][0]['state']=='live' else 1)" 2>/dev/null; }
+
+# Let the light glide for 2 seconds and print how many colours the bulb got: 12 a second,
+# if the app gets its turn on time.
+BRIGHT='{"min_brightness": 0.5, "max_brightness": 1.0}' DIM='{"min_brightness": 0.04, "max_brightness": 0.3}'
+NEXT=$BRIGHT
+measure_glide() {
+  post /api/settings "$NEXT"
+  if [ "$NEXT" = "$BRIGHT" ]; then NEXT=$DIM; else NEXT=$BRIGHT; fi
+  sleep 2
+  # Temporary: how does macOS treat the app?
+  [ -z "${DIAG:-}" ] || sudo -n taskinfo "$(pgrep -nf 'Contents/MacOS/Ambient Sync')" 2>&1 \
+    | grep -iE "latency|qos|role|apptype|throughput" | head -30 || true
+  state | "$PY" -c "
+import json, sys
+s = json.load(sys.stdin)
+print('gliding:', s['bulbs'][0]['rate'], 'colours a second | screen:', s['fps'], 'reads a second,', s['frame_ms'], 'ms each')
+"
+}
 
 # run_app LOG WAIT_FOR [args...]: start the app, wait until the bulb is live and
 # WAIT_FOR is in the log, quit it from the panel, and check the bulb was restored.
@@ -45,10 +66,7 @@ run_app() {
   APP_PID=$!
   for _ in $(seq 1 90); do
     if [ -z "$panel_after" ] && state >/dev/null 2>&1; then panel_after=$(( $(date +%s) - t0 )); fi
-    if state | "$PY" -c "import json,sys; s=json.load(sys.stdin); sys.exit(0 if s['bulbs'] and s['bulbs'][0]['state']=='live' else 1)" 2>/dev/null \
-        && grep -q "$wait_for" "$log"; then
-      break
-    fi
+    if live && grep -q "$wait_for" "$log"; then break; fi
     if ! kill -0 "$APP_PID" 2>/dev/null; then echo "App exited early:"; cat "$log"; exit 1; fi
     sleep 1
   done
@@ -67,9 +85,10 @@ assert b['state'] == 'live', b
   # write the rest, and pipefail then fails a test that was fine.
   grep -q "Set up your bulbs" <<< "$(curl -sf "http://127.0.0.1:$PORT/")"
   grep -q "dp21='music'" <<< "$(tail -n +"$((mark + 1))" "$BULB_LOG")"
+  measure_glide
   [ -z "${BEFORE_QUIT:-}" ] || "$BEFORE_QUIT" "$log"
 
-  curl -sf -X POST -H 'Content-Type: application/json' -d '{}' "http://127.0.0.1:$PORT/api/quit" >/dev/null
+  post /api/quit '{}'
   for _ in $(seq 1 30); do kill -0 "$APP_PID" 2>/dev/null || break; sleep 0.5; done
   if kill -0 "$APP_PID" 2>/dev/null; then echo "App did not quit:"; cat "$log"; exit 1; fi
   wait "$APP_PID" || rc=$?
@@ -106,6 +125,19 @@ if [ "$(uname)" = Darwin ]; then
   if kill -0 "$OLD_PID" 2>/dev/null; then echo "The old copy is still running:"; cat "$HOME_DIR/old.log"; exit 1; fi
   grep -q "taking over from it" "$HOME_DIR/new.log"
   grep -q "Bye!" "$HOME_DIR/old.log"
+
+  echo "--- opened like a user does, with another app in front"
+  # macOS can treat a program that a script started differently, and slow down one that's in the background.
+  open -n --env "AMBIENT_SYNC_HOME=$HOME_DIR" --stdout "$HOME_DIR/opened.log" --stderr "$HOME_DIR/opened.log" \
+    "${BIN%/Contents/MacOS/*}" --args --port "$PORT"
+  for _ in $(seq 1 60); do live && grep -q "Control panel window is up" "$HOME_DIR/opened.log" && break; sleep 0.5; done
+  open -a Finder
+  sleep 2
+  measure_glide
+  post /api/quit '{}'
+  for _ in $(seq 1 30); do grep -q "Bye!" "$HOME_DIR/opened.log" && break; sleep 0.5; done
+  cat "$HOME_DIR/opened.log"
+  grep -q "Bye!" "$HOME_DIR/opened.log"
 
   echo "--- looking for LED strips over Bluetooth"
   # Started with "open", so that macOS treats it as an app of its own: it then ends an app
