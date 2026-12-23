@@ -112,7 +112,6 @@ class StripTestCase(unittest.TestCase):
         strip.start()
         return strip
 
-
     @staticmethod
     def lateness(strip):
         """Returns a list that fills up with how much too late the strip's thread was woken each time."""

@@ -26,7 +26,8 @@ export AMBIENT_SYNC_HOME="$HOME_DIR"
 BULB_PID=$!
 APP_PID=
 OLD_PID=
-trap 'kill $BULB_PID $APP_PID $OLD_PID 2>/dev/null || true' EXIT
+OPENED=
+trap '[ -z "$OPENED" ] || post /api/quit "{}" || true; kill $BULB_PID $APP_PID $OLD_PID 2>/dev/null || true' EXIT
 cat > "$HOME_DIR/config.json" <<JSON
 {"bulbs": [{"name": "Smoke bulb", "id": "fakebulb00000000001", "key": "0123456789abcdef",
             "ip": "127.0.0.1", "version": 3.3, "port": $BULB_PORT}]}
@@ -36,13 +37,11 @@ state() { curl -sf "http://127.0.0.1:$PORT/api/state"; }
 post() { curl -sf -X POST -H 'Content-Type: application/json' -d "$2" "http://127.0.0.1:$PORT$1" >/dev/null; }
 live() { state | "$PY" -c "import json,sys; s=json.load(sys.stdin); sys.exit(0 if s['bulbs'] and s['bulbs'][0]['state']=='live' else 1)" 2>/dev/null; }
 
-# on_time GLOW: let the light glide to that brightness for 2 seconds. Did the bulb get its 12 colours a second?
+# on_time GLOW: let the light glide to that brightness, whatever is on the screen, for 2 seconds.
+# Did the bulb get its 12 colours a second?
 on_time() {
-  post /api/settings "{\"min_brightness\": $1}"
+  post /api/settings "{\"min_brightness\": $1, \"max_brightness\": $1}"
   sleep 2
-  # Temporary: how does macOS treat the app?
-  [ -z "${DIAG:-}" ] || sudo -n taskinfo "$(pgrep -f 'Contents/MacOS/Ambient Sync' | head -1)" 2>&1 \
-    | grep -iE "eff role|eff latency|suppress|nap|darwin" | head -30 || true
   state | "$PY" -c "
 import json, sys
 s = json.load(sys.stdin)
@@ -127,6 +126,7 @@ if [ "$(uname)" = Darwin ]; then
   # started differently: here it would run at a script's low priority, and macOS wouldn't
   # mind that it uses Bluetooth without saying why in its Info.plist.
   echo "--- opened like a user does, then left in the background with no window"
+  OPENED=1
   open -n --env "AMBIENT_SYNC_HOME=$HOME_DIR" --stdout "$HOME_DIR/opened.log" --stderr "$HOME_DIR/opened.log" \
     "${BIN%/Contents/MacOS/*}" --args --no-browser --port "$PORT"
   for _ in $(seq 1 60); do live && break; sleep 0.5; done
@@ -144,13 +144,14 @@ if [ "$(uname)" = Darwin ]; then
 
   echo "--- is the light still on time?"
   # macOS slows down apps that have been in the background for a while ("App Nap").
-  for glow in 0.9 0.04 0.9; do
+  for glow in 0.4 1.0 0.1; do
     on_time "$glow" && LATE= && break || LATE=1
   done
   post /api/quit '{}'
   for _ in $(seq 1 30); do grep -q "Bye!" "$HOME_DIR/opened.log" && break; sleep 0.5; done
   cat "$HOME_DIR/opened.log"
   grep -q "Bye!" "$HOME_DIR/opened.log"
+  OPENED=
   [ -z "$LATE" ] || { echo "The light lags behind the screen"; exit 1; }
 fi
 echo "Smoke test passed."
