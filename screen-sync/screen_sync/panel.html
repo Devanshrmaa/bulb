@@ -20,6 +20,7 @@
     color-scheme: dark;
   }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
   html, body { margin: 0; min-height: 100%; }
   body {
     background: var(--bg);
@@ -27,7 +28,7 @@
     font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
     -webkit-font-smoothing: antialiased;
   }
-  /* The whole page glows with the colour your bulbs are showing. */
+  /* The whole page glows with the colour your lights are showing. */
   .glow {
     position: fixed; inset: -20vmax; z-index: 0; pointer-events: none;
     background: radial-gradient(closest-side at 30% 28%, var(--live), transparent 70%);
@@ -101,8 +102,10 @@
   .state.error { color: var(--bad); background: rgba(255, 122, 122, .12); }
   .state.connecting { color: var(--warn); }
   .bulb-err { color: var(--bad); font-size: 13px; margin-top: 10px; }
+  .bulb-err button { display: block; margin-top: 8px; color: var(--text); }
   .bulb-controls { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; margin-top: 14px; align-items: end; }
   .bulb-controls label { font-size: 11px; color: var(--muted); display: flex; flex-direction: column; gap: 4px; }
+  .bulb-controls small { grid-column: 2 / -1; color: var(--muted); font-size: 12px; line-height: 1.4; }
 
   select { -webkit-appearance: none; appearance: none; /* the Mac's own style ignores padding and looks out of place */
     border: 1px solid var(--panel-border); border-radius: 10px; padding: 7px 28px 7px 10px; width: 100%;
@@ -122,8 +125,8 @@
   summary { cursor: pointer; color: var(--muted); font-size: 14px; }
   details .controls { margin-top: 16px; }
 
-  .section-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
-  .section-head h2 { margin: 0; }
+  .section-head { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; }
+  .section-head h2 { margin: 0 auto 0 0; }
   .small { padding: 6px 12px; font-size: 13px; }
   .steps { margin: 0 0 18px; padding-left: 20px; color: var(--muted); font-size: 14px; line-height: 1.7; }
   .steps b { color: var(--text); font-weight: 600; }
@@ -131,7 +134,11 @@
   .form { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 18px; }
   .form label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--muted); }
   .form input { background: rgba(0,0,0,.35); border: 1px solid var(--panel-border); border-radius: 10px; padding: 9px 11px; }
-  .form .actions { grid-column: 1 / -1; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  .form .actions { grid-column: 1 / -1; }
+  .actions { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  .nearby { list-style: none; margin: 14px 0 0; padding: 0; }
+  .nearby li { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid var(--panel-border); }
+  .nearby span { margin-left: auto; color: var(--muted); font-size: 13px; }
   .result { font-size: 14px; }
   .result.ok { color: var(--ok); }
   .result.bad { color: var(--bad); }
@@ -161,12 +168,12 @@
       <div class="brand-dot" aria-hidden="true"></div>
       <div>
         <h1>Ambient Sync</h1>
-        <div class="sub">Your screen's colours, on your Wipro smart bulbs</div>
+        <div class="sub">Your screen's colours, on your smart lights</div>
       </div>
     </div>
     <span class="pill" id="status" role="status" aria-live="polite"><i></i><span>Starting…</span></span>
     <button class="primary" id="toggle" type="button">Pause</button>
-    <button class="ghost" id="quit" type="button" title="Restore the bulbs and close the app">Stop &amp; exit</button>
+    <button class="ghost" id="quit" type="button" title="Restore your lights and close the app">Stop &amp; exit</button>
   </header>
 
   <div class="card hero">
@@ -179,7 +186,7 @@
       <div class="stats">
         <div class="stat"><b id="level">0%</b><span>Screen brightness</span><div class="meter"><div id="levelbar"></div></div></div>
         <div class="stat"><b id="fps">0</b><span>Screen reads / sec</span></div>
-        <div class="stat"><b id="live">0/0</b><span>Bulbs syncing</span></div>
+        <div class="stat"><b id="live">0/0</b><span>Lights syncing</span></div>
       </div>
       <h2>Mood</h2>
       <div class="presets" id="presets">
@@ -194,8 +201,9 @@
 
   <section>
     <div class="section-head">
-      <h2>Bulbs</h2>
-      <button type="button" class="small" id="setup-toggle" aria-controls="setup" aria-expanded="false">Set up bulbs</button>
+      <h2>Lights</h2>
+      <button type="button" class="small" data-toggles="setup" aria-controls="setup" aria-expanded="false">Set up bulbs</button>
+      <button type="button" class="small" data-toggles="strip-setup" aria-controls="strip-setup" aria-expanded="false">Add LED strip</button>
     </div>
     <div class="bulbs" id="bulbs"></div>
   </section>
@@ -221,6 +229,26 @@
     <p class="sub" style="margin:14px 0 0">Your secret is only used to download your bulbs' keys. It is never saved. The keys stay on this computer.</p>
   </section>
 
+  <section class="card" id="strip-setup" hidden>
+    <h2>Add your LED strip</h2>
+    <p class="sub" style="margin:0 0 8px">For Bluetooth strips you control with the <b>Magic-Lantern</b> app, or a similar one like Lotus Lantern.</p>
+    <ol class="steps">
+      <li>Switch the strip on, near this computer.</li>
+      <li>Close its app on your phone, or turn the phone's Bluetooth off. A strip talks to one app at a time.</li>
+      <li>Click <b>Search</b>. If macOS asks whether Ambient Sync may use Bluetooth, click <b>Allow</b>.</li>
+    </ol>
+    <div class="actions">
+      <button class="primary" type="button" id="strip-search">Search</button>
+      <span class="result" id="strip-result" role="status" aria-live="polite"></span>
+      <button type="button" class="small" id="strip-fix" data-open="bluetooth" hidden>Open Bluetooth settings</button>
+    </div>
+    <ul class="nearby" id="strips-nearby"></ul>
+    <details id="others" hidden>
+      <summary>Not listed? Other Bluetooth devices nearby</summary>
+      <ul class="nearby" id="others-nearby"></ul>
+    </details>
+  </section>
+
   <section class="card">
     <h2>Look &amp; feel</h2>
     <div class="controls">
@@ -243,7 +271,7 @@
           <option value="top">Top</option>
           <option value="bottom">Bottom</option>
         </select>
-        <small>Each bulb can override this, e.g. one bulb left, one right.</small>
+        <small>Each light can override this, e.g. one left, one right.</small>
       </div>
       <div class="control">
         <label for="saturation_boost">Colour richness <output data-for="saturation_boost"></output></label>
@@ -261,7 +289,7 @@
       <div class="control">
         <label for="follow_brightness">Follow screen brightness <output data-for="follow_brightness"></output></label>
         <input type="range" id="follow_brightness" data-setting="follow_brightness" min="0" max="1" step="0.01">
-        <small>0% keeps the bulb at max brightness. 100% dims it in dark scenes.</small>
+        <small>0% keeps your lights at max brightness. 100% dims them in dark scenes.</small>
       </div>
       <div class="control">
         <label for="min_brightness">Dark-scene glow <output data-for="min_brightness"></output></label>
@@ -279,9 +307,9 @@
       <summary>Advanced</summary>
       <div class="controls">
         <div class="control">
-          <label for="updates_per_second">Bulb updates per second <output data-for="updates_per_second"></output></label>
-          <input type="range" id="updates_per_second" data-setting="updates_per_second" min="1" max="15" step="0.5">
-          <small>Most bulbs are happy at 5–10. Lower it if a bulb lags or drops off.</small>
+          <label for="max_updates_per_second">Max bulb updates per second <output data-for="max_updates_per_second"></output></label>
+          <input type="range" id="max_updates_per_second" data-setting="max_updates_per_second" min="1" max="20" step="1">
+          <small>More is smoother. A bulb that can't keep up gets fewer by itself. Lower it if one still lags or drops off. LED strips get twice as many.</small>
         </div>
         <div class="control">
           <label for="capture_fps">Screen reads per second <output data-for="capture_fps"></output></label>
@@ -309,7 +337,7 @@
   </section>
 
   <footer>
-    <b>Tips:</b> Put the bulb behind or beside your screen, not in front of you, for the best glow.
+    <b>Tips:</b> Put your lights behind or beside your screen, not in front of you, for the best glow.
     If a streaming app shows black in the preview, it blocks screen capture: turn off
     <b>hardware acceleration</b> in your browser, or play the video in an app like VLC.
     Changes save automatically.
@@ -328,19 +356,24 @@
   let sendTimer = null;
 
   const PRESETS = {
-    movie:  { style: "vivid",   area: "edges", smoothness: 0.6,  saturation_boost: 1.25, follow_brightness: 0.85, max_brightness: 1.0, min_brightness: 0.03, updates_per_second: 6,  transition: "fade" },
-    gaming: { style: "vivid",   area: "full",  smoothness: 0.2,  saturation_boost: 1.35, follow_brightness: 0.6,  max_brightness: 1.0, min_brightness: 0.05, updates_per_second: 10, transition: "jump" },
-    chill:  { style: "natural", area: "full",  smoothness: 0.85, saturation_boost: 1.1,  follow_brightness: 0.5,  max_brightness: 0.6, min_brightness: 0.08, updates_per_second: 4,  transition: "fade" },
-    party:  { style: "vivid",   area: "full",  smoothness: 0.1,  saturation_boost: 1.7,  follow_brightness: 0.9,  max_brightness: 1.0, min_brightness: 0.02, updates_per_second: 12, transition: "jump" },
+    movie:  { style: "vivid",   area: "edges", smoothness: 0.6,  saturation_boost: 1.25, follow_brightness: 0.85, max_brightness: 1.0, min_brightness: 0.03, transition: "fade" },
+    gaming: { style: "vivid",   area: "full",  smoothness: 0.2,  saturation_boost: 1.35, follow_brightness: 0.6,  max_brightness: 1.0, min_brightness: 0.05, transition: "jump" },
+    chill:  { style: "natural", area: "full",  smoothness: 0.85, saturation_boost: 1.1,  follow_brightness: 0.5,  max_brightness: 0.6, min_brightness: 0.08, transition: "fade" },
+    party:  { style: "vivid",   area: "full",  smoothness: 0.1,  saturation_boost: 1.7,  follow_brightness: 0.9,  max_brightness: 1.0, min_brightness: 0.02, transition: "jump" },
   };
 
   const AREA_NAMES = { full: "Whole screen", edges: "Edges", center: "Centre", left: "Left", right: "Right", top: "Top", bottom: "Bottom" };
   const METHOD_NAMES = { auto: "Auto", music: "Music mode", colour: "Colour mode" };
-  const STATE_NAMES = { idle: "Idle", connecting: "Connecting…", ready: "Connected", live: "Syncing", error: "Problem", stopped: "Stopped" };
+  const CHOICE_NAMES = {  // of the settings on each light's own card
+    area: AREA_NAMES, method: METHOD_NAMES,
+    rest: { warm: "Soft warm white", off: "Off", keep: "Last colour" },
+    order: { rgb: "Normal" },
+  };
+  const STATE_NAMES = { idle: "Idle", standby: "Standby", connecting: "Connecting…", ready: "Connected", live: "Syncing", error: "Problem", stopped: "Stopped" };
 
   const fmt = {
     saturation_boost: v => "×" + Number(v).toFixed(2),
-    updates_per_second: v => Number(v).toFixed(1) + "/s",
+    max_updates_per_second: v => Math.round(v) + "/s",
     capture_fps: v => Math.round(v) + "/s",
   };
   const pct = v => Math.round(v * 100) + "%";
@@ -350,7 +383,7 @@
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
     });
     const data = await res.json();
-    if (!res.ok) throw new Error(data.error || res.statusText);
+    if (!res.ok) throw Object.assign(new Error(data.error || res.statusText), { fix: data.fix });
     return data;
   }
 
@@ -389,22 +422,25 @@
     render(await api("/api/sync", { on: !state.syncing }));
   });
   $("#quit").addEventListener("click", async () => {
-    if (!confirm("Restore your bulbs and close Ambient Sync?")) return;
+    if (!confirm("Restore your lights and close Ambient Sync?")) return;
     try { await api("/api/quit", {}); } catch (e) {}
-    document.body.innerHTML = '<main><div class="card" style="margin-top:40px">Ambient Sync has stopped and your bulbs are back to normal. You can close this window.</div></main>';
+    document.body.innerHTML = '<main><div class="card" style="margin-top:40px">Ambient Sync has stopped and your lights are back to normal. You can close this window.</div></main>';
   });
 
-  const setupCard = $("#setup");
-  let setupAuto = true;  // open the setup card by itself until the user toggles it
-  function showSetup(open) {
-    setupCard.hidden = !open;
-    $("#setup-toggle").setAttribute("aria-expanded", String(open));
+  let setupAuto = true;  // open the setup card by itself until the user opens or closes one
+  function showSetup(id) {  // one of the setup cards, or null to close them
+    $$("[data-toggles]").forEach(b => {
+      const open = b.dataset.toggles === id;
+      $("#" + b.dataset.toggles).hidden = !open;
+      b.setAttribute("aria-expanded", String(open));
+    });
   }
-  $("#setup-toggle").addEventListener("click", () => {
+  $$("[data-toggles]").forEach(b => b.addEventListener("click", () => {
     setupAuto = false;
-    showSetup(setupCard.hidden);
-    if (!setupCard.hidden) setupCard.scrollIntoView({ behavior: "smooth", block: "start" });
-  });
+    const card = $("#" + b.dataset.toggles);
+    showSetup(card.hidden ? card.id : null);
+    if (!card.hidden) card.scrollIntoView({ behavior: "smooth", block: "start" });
+  }));
   $("#setup-form").addEventListener("submit", async e => {
     e.preventDefault();
     const form = e.target, out = $("#setup-result"), go = $("#setup-go");
@@ -421,6 +457,50 @@
       out.className = "result bad"; out.textContent = err.message;
     } finally { go.disabled = false; }
   });
+
+  // Run a step of the strip setup and show how it went.
+  async function stripStep(busy, path, body) {
+    const out = $("#strip-result");
+    $$("#strip-setup button").forEach(b => { b.disabled = true; });
+    out.className = "result"; out.textContent = busy; $("#strip-fix").hidden = true;
+    try {
+      const data = await api("/api/setup/" + path, body);
+      render(data);
+      return data;
+    } catch (err) {
+      out.className = "result bad"; out.textContent = err.message;
+      $("#strip-fix").hidden = err.fix !== "bluetooth";
+    } finally { $$("#strip-setup button").forEach(b => { b.disabled = false; }); }
+  }
+  function listNearby(el, devices) {
+    el.replaceChildren(...devices.map(d => {
+      const li = document.createElement("li");
+      li.innerHTML = `<b>${escapeHtml(d.name)}</b><span>${d.signal > -60 ? "Very close" : d.signal > -80 ? "Close" : "Far away"}</span><button type="button" class="small">Add</button>`;
+      $("button", li).addEventListener("click", async () => {
+        const data = await stripStep("Adding…", "add-strip", { address: d.address, name: d.name });
+        if (!data) return;
+        li.remove();
+        const out = $("#strip-result");
+        out.className = "result ok";
+        out.textContent = `Added as "${data.added}". Click Test on its card: it should flash red, green, then blue.`;
+      });
+      return li;
+    }));
+  }
+  $("#strip-search").addEventListener("click", async () => {
+    setupAuto = false;
+    listNearby($("#strips-nearby"), []);
+    $("#others").hidden = true;
+    const data = await stripStep("Searching…", "find-strips", {});
+    if (!data) return;
+    const strips = data.nearby.filter(d => d.is_strip), others = data.nearby.filter(d => !d.is_strip);
+    listNearby($("#strips-nearby"), strips);
+    listNearby($("#others-nearby"), others);
+    $("#others").hidden = !others.length;
+    $("#strip-result").textContent = strips.length ? "Found:"
+      : "No LED strip found. Check that it's switched on and that no phone is connected to it, then search again.";
+  });
+
   document.addEventListener("click", e => {
     const b = e.target.closest("[data-open]"); if (!b) return;
     api("/api/open", { what: b.dataset.open }).catch(err => alert(err.message));
@@ -436,7 +516,13 @@
     return Object.entries(p).every(([k, v]) => typeof v === "number" ? Math.abs(s[k] - v) < 1e-6 : s[k] === v);
   }
 
+  const picker = (key, title) => `<label>${title}<select data-k="${key}">` +
+    (key === "area" ? '<option value="">Main setting</option>' : "") +
+    state.choices[key + "s"].map(v => `<option value="${v}">${CHOICE_NAMES[key][v] || v.toUpperCase()}</option>`).join("") +
+    "</select></label>";
+
   function renderBulb(b) {
+    const url = "/api/bulbs/" + encodeURIComponent(b.id);
     let card = document.getElementById("bulb-" + b.id);
     if (!card) {
       card = document.createElement("div");
@@ -448,24 +534,24 @@
           <div><div class="bulb-name"></div><div class="bulb-meta"></div></div>
           <span class="state"></span>
         </div>
-        <div class="bulb-err" hidden></div>
+        <div class="bulb-err" hidden><span></span><button type="button" class="small" data-open="bluetooth">Open Bluetooth settings</button></div>
         <div class="bulb-controls">
-          <label>Screen area<select data-k="area"></select></label>
-          <label>Control<select data-k="method"></select></label>
+          ${picker("area", "Screen area")}
+          ${b.kind === "strip" ? picker("rest", "When paused") : picker("method", "Control")}
           <button type="button" data-k="test" title="Flash red, green, blue">Test</button>
+          ${b.kind === "strip" ? picker("order", "Colour order") + `<small>Test should flash red, green, then blue. If not, try another colour order.
+            <button type="button" class="linklike" data-k="remove">Remove strip</button></small>` : ""}
         </div>`;
-      const areaSel = $('[data-k="area"]', card);
-      areaSel.innerHTML = '<option value="">Main setting</option>' +
-        state.choices.areas.map(a => `<option value="${a}">${AREA_NAMES[a] || a}</option>`).join("");
-      const methodSel = $('[data-k="method"]', card);
-      methodSel.innerHTML = state.choices.methods.map(m => `<option value="${m}">${METHOD_NAMES[m] || m}</option>`).join("");
-      areaSel.addEventListener("change", async () => render(await api(`/api/bulbs/${encodeURIComponent(b.id)}`, { area: areaSel.value || null })));
-      methodSel.addEventListener("change", async () => render(await api(`/api/bulbs/${encodeURIComponent(b.id)}`, { method: methodSel.value })));
-      $('[data-k="test"]', card).addEventListener("click", () => api(`/api/bulbs/${encodeURIComponent(b.id)}/test`, {}));
+      $$("select", card).forEach(sel => sel.addEventListener("change", async () =>
+        render(await api(url, { [sel.dataset.k]: sel.value || null }))));
+      $('[data-k="test"]', card).addEventListener("click", () => api(url + "/test", {}));
+      if (b.kind === "strip") $('[data-k="remove"]', card).addEventListener("click", async () =>
+        render(await api("/api/setup/remove-strip", { id: b.id })));
       $("#bulbs").appendChild(card);
     }
     $(".bulb-name", card).textContent = b.name;
-    const meta = [b.address && b.address !== "Auto" ? b.address : "finding on network…"];
+    const meta = b.kind === "strip" ? [b.model || "LED strip", "Bluetooth"]
+      : [b.address && b.address !== "Auto" ? b.address : "finding on network…"];
     if (b.method) meta.push(METHOD_NAMES[b.method] || b.method);
     if (b.state === "live") meta.push(b.rate + " updates/s");
     $(".bulb-meta", card).textContent = meta.join(" · ");
@@ -477,9 +563,9 @@
     sw.style.boxShadow = b.colour && b.state === "live" ? `0 0 16px ${b.colour}` : "none";
     const err = $(".bulb-err", card);
     err.hidden = !b.error;
-    err.textContent = b.error || "";
-    setIfIdle($('[data-k="area"]', card), b.area || "");
-    setIfIdle($('[data-k="method"]', card), b.configured_method || "auto");
+    $("span", err).textContent = b.error || "";
+    $("button", err).hidden = b.fix !== "bluetooth";
+    $$("select", card).forEach(sel => setIfIdle(sel, b.choices[sel.dataset.k] || ""));
   }
 
   function render(s) {
@@ -522,7 +608,7 @@
     const notices = [];
     if (s.screen_permission === false) notices.push(`<div class="notice bad"><b>macOS is hiding your screen.</b> Turn on Ambient Sync in System Settings → Privacy &amp; Security → <b>Screen Recording</b>, then quit and reopen the app.<button type="button" data-open="screen-recording">Open Screen Recording settings</button></div>`);
     if (s.capture_error) notices.push(`<div class="notice bad">${escapeHtml(s.capture_error)}</div>`);
-    if (!s.bulbs.length && !s.dry_run) notices.push(`<div class="notice">No bulbs set up yet, so this is a <b>preview only</b>. Use <b>Set up bulbs</b> below to add your Wipro bulb.</div>`);
+    if (!s.bulbs.length && !s.dry_run) notices.push(`<div class="notice">No lights set up yet, so this is a <b>preview only</b>. Use <b>Set up bulbs</b> or <b>Add LED strip</b> below.</div>`);
     const html = notices.join("");
     if ($("#notices").dataset.html !== html) { $("#notices").innerHTML = html; $("#notices").dataset.html = html; }
 
@@ -534,7 +620,7 @@
     if (s.regions && !region.options.length) {
       region.innerHTML = Object.entries(s.regions).map(([k, v]) => `<option value="${k}">${escapeHtml(v)}</option>`).join("");
     }
-    if (setupAuto) showSetup(!s.bulbs.length && !s.dry_run);
+    if (setupAuto) showSetup(!s.bulbs.length && !s.dry_run ? "setup" : null);
     if (s.data_dir) $("#datadir").textContent = "(" + s.data_dir + ")";
   }
 

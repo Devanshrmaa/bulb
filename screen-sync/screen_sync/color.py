@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import colorsys
 import math
+import threading
+import time
 from dataclasses import dataclass
 
 import numpy as np
@@ -45,6 +47,7 @@ class Analysis:
     chroma: RGB | None   # None when the frame is (nearly) black: keep the previous hue
     brightness: float    # 0..1, already clamped to the min/max settings
     screen_level: float  # how bright the frame looks, 0..1 (for display)
+    hue: float | None = None  # "vivid" only: the dominant hue in degrees, see analyse(current_hue=...)
 
 
 def _clamp(x: float, lo: float = 0.0, hi: float = 1.0) -> float:
@@ -135,8 +138,13 @@ def _brightness(screen_level: float, s: ColorSettings) -> float:
     return _clamp(b, _clamp(s.min_brightness), _clamp(s.max_brightness))
 
 
-def analyse(frame: np.ndarray, s: ColorSettings) -> Analysis:
-    """Pick the ambient colour and brightness for one H x W x 3 uint8 RGB frame."""
+def analyse(frame: np.ndarray, s: ColorSettings, current_hue: float | None = None) -> Analysis:
+    """Pick the ambient colour and brightness for one H x W x 3 uint8 RGB frame.
+
+    ``current_hue`` is the hue picked for the previous frame. When two colours on
+    screen are about equally strong the choice stays with that one, so the light
+    doesn't keep changing its mind.
+    """
     frame = trim_black_bars(frame, s.black_level)
     px = select_area(frame, s.area).astype(np.float32) / 255.0
     if px.size == 0:
@@ -159,6 +167,7 @@ def analyse(frame: np.ndarray, s: ColorSettings) -> Analysis:
     # How colourful is the picture overall (brightness-weighted mean saturation)?
     colourfulness = float((sat * mx).sum() / max(float(mx.sum()), 1e-6))
 
+    hue = None
     if s.style == "natural":
         weights = mx
         mean = (px * weights[:, None]).sum(axis=0) / max(float(weights.sum()), 1e-6)
@@ -175,7 +184,12 @@ def analyse(frame: np.ndarray, s: ColorSettings) -> Analysis:
             idx = (_hues(px, mx, chroma_px) / (360.0 / bins)).astype(np.int64) % bins
             hist = np.bincount(idx, weights=weights, minlength=bins)
             hist = hist + 0.5 * (np.roll(hist, 1) + np.roll(hist, -1))
+            centres = (np.arange(bins) + 0.5) * (360.0 / bins)
+            if current_hue is not None:
+                away = np.abs((centres - current_hue + 180.0) % 360.0 - 180.0)
+                hist = hist * (1.0 + 0.5 * np.clip(1.0 - away / 30.0, 0.0, 1.0))
             peak = int(np.argmax(hist))
+            hue = float(centres[peak])
             dist = np.abs(idx - peak)
             near = np.minimum(dist, bins - dist) <= 2
             w = weights[near]
@@ -184,37 +198,76 @@ def analyse(frame: np.ndarray, s: ColorSettings) -> Analysis:
 
     chroma = _boost(chroma, s.saturation_boost)
     chroma = _blend_towards_neutral(chroma, colourfulness, s.warm_greys)
-    return Analysis(chroma, brightness, screen_level)
+    return Analysis(chroma, brightness, screen_level, hue)
 
 
-class Smoother:
-    """Exponential smoothing that reacts faster to hard scene cuts.
+def settle_time(smoothness: float) -> float:
+    """How long the light takes to get 90% of the way to a new colour, in seconds."""
+    return 0.1 + 5.9 * _clamp(smoothness) ** 1.75
 
-    Smoothing is done on the final colour (chroma x brightness) so hue and
-    brightness glide together.
+
+class Glide:
+    """Moves the light from colour to colour without visible steps.
+
+    It behaves like a heavy lamp on a spring that never bounces (a critically
+    damped spring): it sets off gently, speeds up, and settles softly, whether the
+    screen drifts or cuts to a new scene. Colours cross-fade in linear light, as if
+    one lamp went down while another came up, so a blend stays rich instead of
+    turning dim half-way. Brightness fades separately, on the scale eyes see.
+
+    ``aim`` says where to go. ``now`` is the colour at this very moment, worked out
+    exactly, so it can be read at any rate and from any thread.
     """
 
+    GAMMA = 2.2
+
     def __init__(self) -> None:
-        self.rgb: np.ndarray | None = None
-        self.chroma: RGB = WARM_WHITE
+        self._lock = threading.Lock()
+        self._goal = np.array([c ** self.GAMMA for c in WARM_WHITE] + [0.0])  # linear R, G, B, then brightness
+        self._pos: np.ndarray | None = None  # None until the first aim, which is shown at once
+        self._pace = np.zeros(4)  # speed, measured in settle times so a new smoothness doesn't kick it
+        self._tau = 1.0
+        self._at = 0.0
 
-    def reset(self) -> None:
-        self.rgb = None
+    def aim(self, a: Analysis, smoothness: float, at: float | None = None) -> None:
+        """Head for the colour of this frame. A black frame (no colour) only dims the current one."""
+        with self._lock:
+            self._advance(at)
+            goal = self._goal.copy()
+            if a.chroma is not None:
+                goal[:3] = np.asarray(a.chroma, dtype=np.float64) ** self.GAMMA
+            goal[3] = a.brightness
+            self._goal = goal
+            self._tau = settle_time(smoothness) / 3.89  # the spring is 90% there after 3.89 tau
+            if self._pos is None:
+                self._pos = goal
 
-    def update(self, a: Analysis, dt: float, smoothness: float) -> RGB:
-        if a.chroma is not None:
-            self.chroma = a.chroma
-        target = np.asarray(self.chroma, dtype=np.float64) * a.brightness
-        if self.rgb is None:
-            self.rgb = target
-        else:
-            tau = 0.04 + (_clamp(smoothness) ** 1.5) * 2.0  # seconds
-            if float(np.abs(target - self.rgb).max()) > 0.45:
-                tau *= 0.35  # scene cut: catch up quickly
-            alpha = 1.0 - math.exp(-max(dt, 0.0) / tau)
-            self.rgb = self.rgb + (target - self.rgb) * alpha
-        r, g, b = (float(c) for c in np.clip(self.rgb, 0.0, 1.0))
-        return (r, g, b)
+    def now(self, at: float | None = None, linear: bool = False) -> RGB | None:
+        """The colour to show right now, or None before the first ``aim``.
+
+        That's a screen colour, which bulbs understand. ``linear`` gives how much light
+        each LED should give instead, for lights that take the numbers literally.
+        """
+        with self._lock:
+            self._advance(at)
+            if self._pos is None:
+                return None
+            r, g, b, level = (_clamp(float(c)) for c in self._pos)
+        k = 1.0 if linear else 1.0 / self.GAMMA
+        return (r ** k * level, g ** k * level, b ** k * level)
+
+    def _advance(self, at: float | None) -> None:
+        at = time.monotonic() if at is None else at
+        t = (at - self._at) / self._tau
+        if t <= 0.0:
+            return
+        self._at = at
+        if self._pos is not None:
+            gap = self._pos - self._goal
+            push = self._pace + gap
+            fade = math.exp(-t)
+            self._pos = self._goal + (gap + push * t) * fade
+            self._pace = (self._pace - push * t) * fade
 
 
 def to_hex(rgb: RGB) -> str:

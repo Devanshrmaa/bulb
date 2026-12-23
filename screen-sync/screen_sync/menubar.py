@@ -82,9 +82,9 @@ def run(engine, panel_url: str | None, data_dir: str, done: threading.Event, on_
             bulbs = snap["bulbs"]
             live = sum(1 for b in bulbs if b["state"] == "live")
             if not bulbs:
-                status = "No bulbs set up: open the Control Panel"
+                status = "No lights set up: open the Control Panel"
             elif engine.syncing:
-                status = f"Syncing {live} of {len(bulbs)} bulb(s)"
+                status = f"Syncing {live} of {len(bulbs)} light(s)"
             else:
                 status = "Paused: your lights are normal"
             if snap.get("capture_error"):

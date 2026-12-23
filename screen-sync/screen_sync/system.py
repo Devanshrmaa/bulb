@@ -1,4 +1,4 @@
-"""Small OS helpers: macOS Screen Recording permission, App Nap, and opening folders."""
+"""Small OS helpers: macOS permissions, App Nap, and opening folders."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ log = logging.getLogger("screen_sync.system")
 
 IS_MAC = sys.platform == "darwin"
 _CG_PATH = "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics"
-_SCREEN_RECORDING_PANE = "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
+_PRIVACY_PANE = "x-apple.systempreferences:com.apple.preference.security?Privacy_"
 
 
 @functools.lru_cache(maxsize=1)
@@ -85,6 +85,7 @@ def open_folder(path: str) -> None:
     _open(path)
 
 
-def open_screen_recording_settings() -> None:
+def open_privacy_settings(page: str) -> None:
+    """Open System Settings → Privacy & Security at "ScreenCapture" or "Bluetooth"."""
     if IS_MAC:
-        _open(_SCREEN_RECORDING_PANE)
+        _open(_PRIVACY_PANE + page)

@@ -1,3 +1,3 @@
-"""Screen-to-bulb ambient light sync for Wipro (Tuya) smart bulbs."""
+"""Ambient light sync: your screen's colours on your smart bulbs and LED strips."""
 
-__version__ = "1.1.0"
+__version__ = "1.3.0"

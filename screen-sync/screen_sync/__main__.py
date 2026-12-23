@@ -14,10 +14,12 @@ import time
 import webbrowser
 
 from . import __version__
-from .bulbs import METHODS, Bulb
-from .color import AREAS
+from .bulbs import Bulb
 from .config import load_bulbs, load_settings, save_settings
+from .lights import Light
 from .paths import FROZEN, data_dir
+from .strip_setup import StripSetup, load_strips
+from .strips import Strip, StripConfig, StripError, search
 
 log = logging.getLogger("screen_sync")
 
@@ -26,12 +28,14 @@ def _parse_args(argv=None):
     home = data_dir()
     ap = argparse.ArgumentParser(
         prog="ambient",
-        description="Make your Wipro smart bulbs follow the colours on your screen.",
+        description="Make your smart bulbs and LED strips follow the colours on your screen.",
     )
     ap.add_argument("--config", default=os.path.join(home, "config.json"),
                     help="bulb list you wrote (default: config.json in the app's folder)")
     ap.add_argument("--devices", default=os.path.join(home, "devices.json"),
                     help="devices.json from the in-app setup or 'python -m tinytuya wizard'")
+    ap.add_argument("--strips", default=os.path.join(home, "strips.json"),
+                    help="the LED strips you added in the control panel")
     ap.add_argument("--settings", default=os.path.join(home, "settings.json"),
                     help="where the control panel saves your settings")
     ap.add_argument("--port", type=int, default=8765, help="control panel port (default 8765)")
@@ -39,8 +43,9 @@ def _parse_args(argv=None):
     ap.add_argument("--no-browser", action="store_true", help="don't open the control panel automatically")
     ap.add_argument("--no-menubar", action="store_true", help="macOS: don't show the menu-bar icon")
     ap.add_argument("--paused", action="store_true", help="start paused (press Start in the panel)")
-    ap.add_argument("--dry-run", action="store_true", help="ignore bulbs; only show the colour in the panel")
+    ap.add_argument("--dry-run", action="store_true", help="ignore your lights; only show the colour in the panel")
     ap.add_argument("--test", action="store_true", help="flash each bulb red, green, blue, then exit")
+    ap.add_argument("--find-strips", action="store_true", help="list the Bluetooth LED strips nearby, then exit")
     ap.add_argument("--list-monitors", action="store_true", help="print the screens you can capture, then exit")
     ap.add_argument("-v", "--verbose", action="store_true", help="show debug logs")
     ap.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -129,32 +134,45 @@ def main(argv=None) -> int:
         grabber.close()
         return 0
 
+    if args.find_strips:
+        return _find_strips()
+
     settings = load_settings(args.settings)
     source = ""
+
+    def with_choices(lights: list[Light]) -> list[Light]:
+        """Give lights the settings they had on their cards last time."""
+        saved = _load_overrides(args.settings)
+        for light in lights:
+            for name, value in saved.get(light.cfg.id, {}).items():
+                try:
+                    light.choose(name, value)
+                except ValueError:  # from another version of the app
+                    pass
+        return lights
 
     def make_bulbs() -> list[Bulb]:
         nonlocal source
         if args.dry_run:
             return []
         cfgs, source = load_bulbs(args.config, args.devices)
-        overrides = _load_overrides(args.settings)
-        for cfg in cfgs:
-            o = overrides.get(cfg.id, {})
-            if "area" in o and (o["area"] is None or o["area"] in AREAS):
-                cfg.area = o["area"]
-            if o.get("method") in METHODS:
-                cfg.method = o["method"]
-        return [Bulb(cfg, lambda: settings) for cfg in cfgs]
+        return with_choices([Bulb(cfg, lambda: settings) for cfg in cfgs])
+
+    def make_strips(cfgs: list[StripConfig]) -> list[Strip]:
+        return with_choices([Strip(cfg, lambda: settings) for cfg in cfgs])
 
     bulbs = make_bulbs()
+    strips = [] if args.dry_run else make_strips(load_strips(args.strips))
     if bulbs:
         log.info("Loaded %d bulb(s) from %s: %s", len(bulbs), os.path.basename(source),
                  ", ".join(b.cfg.label for b in bulbs))
-    elif args.dry_run:
-        log.info("Dry run: bulbs are ignored, the colour only shows in the panel.")
-    else:
-        log.warning("No bulbs set up yet (looked for %s and %s). Use 'Set up bulbs' in the control panel.",
-                    args.config, args.devices)
+    if strips:
+        log.info("Loaded %d LED strip(s): %s", len(strips), ", ".join(s.cfg.label for s in strips))
+    if args.dry_run:
+        log.info("Dry run: your lights are ignored, the colour only shows in the panel.")
+    elif not bulbs and not strips:
+        log.warning("No lights set up yet (looked for %s, %s and %s). Add them in the control panel.",
+                    args.config, args.devices, args.strips)
         if args.test or args.no_ui:
             return 1
 
@@ -166,15 +184,15 @@ def main(argv=None) -> int:
         log.warning("macOS Screen Recording permission is off: asking for it now.")
         system.request_screen_capture()
 
-    engine = Engine(settings, bulbs)
+    engine = Engine(settings, [*bulbs, *strips])
+    strip_setup = StripSetup(engine, args.strips, make_strips)
     save_lock = threading.Lock()
     done = threading.Event()
 
     def persist() -> None:
         with save_lock:
             try:
-                per_bulb = {b.cfg.id: {"area": b.cfg.area, "method": b.cfg.method} for b in engine.bulbs}
-                save_settings(args.settings, settings, per_bulb)
+                save_settings(args.settings, settings, {b.cfg.id: b.choices() for b in engine.bulbs})
             except OSError as exc:
                 log.warning("could not save settings: %s", exc)
 
@@ -187,7 +205,7 @@ def main(argv=None) -> int:
             raise SetupError(f"Found {len(devices)} device(s) ({names}) but no lights among them")
         save_devices(args.devices, devices)
         log.info("Saved %d device(s) from Tuya cloud to %s", len(devices), args.devices)
-        engine.set_bulbs(make_bulbs())
+        engine.set_bulbs([*make_bulbs(), *(b for b in engine.bulbs if isinstance(b, Strip))])
         notes = []
         light_ids = {d["id"] for d in lights}
         skipped = [f"{d.get('name') or d.get('id', '?')} (type {d.get('category') or 'unknown'})"
@@ -214,14 +232,17 @@ def main(argv=None) -> int:
             system.open_folder(data_dir())
         elif what == "screen-recording":
             system.request_screen_capture()
-            system.open_screen_recording_settings()
+            system.open_privacy_settings("ScreenCapture")
+        elif what == "bluetooth":
+            system.open_privacy_settings("Bluetooth")
         else:
             raise ValueError("unknown thing to open")
 
     def start_server(port: int) -> PanelServer:
         return PanelServer(engine, port, on_settings_changed=persist, on_quit=done.set,
-                           info=info, on_cloud_setup=run_cloud_setup, on_open=open_thing,
-                           setup_errors=(SetupError,))
+                           info=info, on_open=open_thing, setup_errors=(SetupError, StripError),
+                           setup={"cloud": run_cloud_setup, "find-strips": strip_setup.search,
+                                  "add-strip": strip_setup.add, "remove-strip": strip_setup.remove})
 
     use_menubar = system.IS_MAC and not args.no_menubar and menubar.available()
     server = None
@@ -270,6 +291,20 @@ def main(argv=None) -> int:
         _wait(done)
 
     stop()
+    return 0
+
+
+def _find_strips() -> int:
+    print("Looking for Bluetooth LED strips nearby…", flush=True)
+    try:
+        nearby = search()
+    except StripError as exc:
+        print(f"  ✗ {exc}")
+        return 1
+    for n in nearby:
+        print(f"  {'✓' if n.is_strip else ' '} {n.name}  ({n.signal} dBm, {n.address})")
+    if not any(n.is_strip for n in nearby):
+        print("  No LED strip found. Switch it on, close its app on your phone, and try again.")
     return 0
 
 

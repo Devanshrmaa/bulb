@@ -26,7 +26,7 @@ LIGHT_CATEGORIES = {"dj", "dd", "dc", "fwd", "xdd", "fsd", "gyd", "tyndj"}
 class SyncSettings(ColorSettings):
     smoothness: float = 0.55         # 0 = instant, 1 = very slow glide
     capture_fps: float = 20.0        # screen reads per second
-    updates_per_second: float = 6.0  # colour commands per bulb per second
+    max_updates_per_second: float = 12.0  # colours per bulb per second; a slow bulb gets fewer by itself
     transition: str = "fade"         # music mode: "fade" glides on the bulb, "jump" snaps
     monitor: int = 1                 # 1 = primary screen, 2 = second screen, 0 = all screens
 
@@ -61,7 +61,7 @@ _RANGES = {
     "black_level": (0.0, 0.4),
     "smoothness": (0.0, 1.0),
     "capture_fps": (2.0, 60.0),
-    "updates_per_second": (0.5, 20.0),
+    "max_updates_per_second": (1.0, 20.0),
     "monitor": (0, 16),
 }
 _CHOICES = {"style": STYLES, "area": AREAS, "transition": TRANSITIONS}

@@ -9,10 +9,12 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from screen_sync.color import (  # noqa: E402
     WARM_WHITE,
+    Analysis,
     ColorSettings,
-    Smoother,
+    Glide,
     analyse,
     select_area,
+    settle_time,
     to_hex,
     trim_black_bars,
 )
@@ -98,26 +100,80 @@ class AnalyseTests(unittest.TestCase):
             self.assertEqual(select_area(frame, area).shape[1], 3, area)
 
 
-class SmootherTests(unittest.TestCase):
-    def test_glides_towards_target(self):
-        sm = Smoother()
-        red = analyse(solid((255, 0, 0)), ColorSettings(follow_brightness=0))
-        green = analyse(solid((0, 255, 0)), ColorSettings(follow_brightness=0))
-        sm.update(red, 0.1, 0.5)
-        mid = sm.update(green, 0.05, 0.9)
-        self.assertGreater(mid[0], 0.2)  # still partly red
-        for _ in range(200):
-            end = sm.update(green, 0.05, 0.9)
-        self.assertLess(end[0], 0.02)
-        self.assertGreater(end[1], 0.98)
+    def test_two_equal_colours_do_not_make_it_flicker(self):
+        def orange_and_teal(split):
+            f = solid((230, 120, 20))
+            f[:, split:] = (20, 150, 160)
+            return f
 
-    def test_dark_frame_keeps_hue(self):
-        sm = Smoother()
+        s, hue, picked = ColorSettings(), None, []
+        for split in (66, 58) * 5:  # each is a little stronger in turn
+            a = analyse(orange_and_teal(split), s, hue)
+            hue = a.hue
+            picked.append(hue_of(a.chroma))
+        self.assertLess(max(picked) - min(picked), 5, picked)
+        self.assertLess(abs(hue_of(analyse(orange_and_teal(20), s, hue).chroma) - 184), 10)  # teal clearly wins now
+
+
+class GlideTests(unittest.TestCase):
+    RED, BLUE = Analysis((1.0, 0.0, 0.0), 1.0, 1.0), Analysis((0.0, 0.0, 1.0), 1.0, 1.0)
+
+    def cut(self, smoothness, per_second=12, seconds=None, before=RED, after=BLUE):
+        """Read the light like a bulb does while the screen cuts from one colour to another."""
+        glide = Glide()
+        glide.aim(before, smoothness, at=100.0)
+        glide.aim(after, smoothness, at=101.0)
+        seconds = seconds or 3 * settle_time(smoothness)
+        return np.array([glide.now(at=101.0 + i / per_second) for i in range(int(seconds * per_second) + 1)])
+
+    def test_a_scene_cut_has_no_visible_step(self):
+        blue = self.cut(0.6)[:, 2] ** Glide.GAMMA  # 0 = still red, 1 = all blue
+        steps = np.diff(blue)
+        self.assertLess(steps.max(), 0.08)
+        self.assertLess(steps[0], 0.02)  # sets off gently
+        self.assertGreaterEqual(steps.min(), 0.0)  # and never swings back
+        self.assertGreater(blue[-1], 0.995)
+
+    def test_takes_the_time_the_smoothness_says(self):
+        for smoothness in (0.2, 0.6, 1.0):
+            blue = self.cut(smoothness, per_second=50)[:, 2] ** Glide.GAMMA
+            self.assertAlmostEqual(np.argmax(blue >= 0.9) / 50, settle_time(smoothness), delta=0.05)
+        self.assertLess(settle_time(0.0), settle_time(0.2))
+        self.assertLess(settle_time(0.2), 0.6)  # the gaming mood stays quick
+
+    def test_blends_like_two_lamps_without_going_dim(self):
+        light = (self.cut(0.6) ** 2.2).sum(axis=1)  # what comes out of the lamp for a colour value
+        self.assertGreater(light.min(), 0.98)
+        self.assertLess(light.max(), 1.02)
+
+    def test_same_glide_however_often_it_is_read(self):
+        slow, fast = self.cut(0.6, per_second=4, seconds=4), self.cut(0.6, per_second=60, seconds=4)
+        np.testing.assert_allclose(slow, fast[::15], atol=1e-9)
+
+    def test_changing_smoothness_half_way_does_not_overshoot(self):
+        glide = Glide()
+        glide.aim(self.RED, 0.1, at=100.0)
+        glide.aim(self.BLUE, 0.1, at=101.0)
+        glide.aim(self.BLUE, 1.0, at=101.05)  # moving fast when the slider goes to the slowest
+        blue = [glide.now(at=101.05 + i / 20)[2] for i in range(300)]
+        self.assertTrue(all(b >= a for a, b in zip(blue, blue[1:])))
+        self.assertGreater(blue[0], 0.2)
+        self.assertLess(blue[10], 1.0)
+
+    def test_dark_frame_dims_but_keeps_the_hue(self):
         s = ColorSettings(follow_brightness=0, min_brightness=0.1)
-        sm.update(analyse(solid((0, 0, 255)), s), 0.1, 0.0)
-        out = sm.update(analyse(solid((0, 0, 0)), s), 5.0, 0.0)
+        glide = Glide()
+        glide.aim(analyse(solid((0, 0, 255)), s), 0.0, at=100.0)
+        glide.aim(analyse(solid((0, 0, 0)), s), 0.0, at=101.0)
+        out = glide.now(at=106.0)
         self.assertAlmostEqual(out[2], 0.1, places=2)
         self.assertLess(out[0], 0.01)
+
+    def test_first_colour_is_shown_at_once(self):
+        glide = Glide()
+        self.assertIsNone(glide.now())
+        glide.aim(self.BLUE, 1.0)
+        self.assertEqual(glide.now(), (0.0, 0.0, 1.0))
 
     def test_to_hex(self):
         self.assertEqual(to_hex((1.0, 0.5, 0.0)), "#ff8000")
