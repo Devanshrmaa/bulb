@@ -8,6 +8,7 @@
     "start": "next start",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
+    "test": "node --test tests/*.test.ts",
     "test:webhooks": "./scripts/test-webhooks.sh"
   },
   "dependencies": {
