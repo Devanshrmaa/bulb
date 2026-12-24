@@ -1,11 +1,51 @@
-# Bulb — Movie Mode
+# Bulb
+
+Small tools for smart lights at home:
+
+| Tool | What it does | Where |
+| --- | --- | --- |
+| **Ambient Sync** | Your Wipro smart bulb follows the colours on your screen, live: a Mac app (menu bar), plus Windows and Linux | [`screen-sync/`](screen-sync/README.md) |
+| **Ambient Sync on the web** | The same idea in Chrome or Edge, with nothing to install | `/ambient` in this Next.js app ([below](#ambient-sync-on-the-web)) |
+| **Movie Mode** | One button fires a Havells + Wipro scene through IFTTT | this Next.js app (below) |
+
+**Start with Ambient Sync →** [screen-sync/README.md](screen-sync/README.md)
+
+---
+
+## Ambient Sync on the web
+
+Open `/ambient` on the deployed site in **Chrome or Edge on a computer**, add your
+lights, press **Start** and pick **Entire screen**.
+
+| | Website | App |
+| --- | --- | --- |
+| **Bluetooth LED strip** | Direct and smooth. You pick the strip again on each visit. | Direct and smooth |
+| **Wi-Fi bulb** (Wipro, Havells DigiTap, other Tuya) | Through Tuya's cloud: a new colour every 2 seconds or so | Direct, up to 12 a second |
+| **Needs** | The page open (it can be behind other windows) | The app installed |
+
+- The picture of your screen is read in the browser and never uploaded.
+- For Wi-Fi bulbs you paste your Tuya **Access ID** and **Access Secret**, the ones from
+  the [app's setup](screen-sync/README.md#2-connect-your-wipro-bulb-one-time-about-10-minutes).
+  The site's server passes them on to Tuya with each request and doesn't store them. The
+  site has no keys of its own, so other visitors can't reach your lights.
+- Tuya's trial plan limits the calls per month (it's listed at about 26,000), and each
+  colour sent to a Wi-Fi bulb is one. **New colour at most every** sets the pace.
+- Phones, tablets and Safari can't do all of this: they lack screen sharing or Bluetooth.
+
+The colour code in `lib/ambient/color.ts` is a port of `screen-sync/screen_sync/color.py`.
+`npm test` checks that both give the same answers. After changing the Python one, run
+`python tests/make_color_fixtures.py`.
+
+---
+
+## Movie Mode
 
 A minimal Next.js (App Router) personal utility. One button fires two IFTTT
 Maker Webhooks events in parallel — one triggers a **Havells DigiTap** scene,
 one triggers a **Wipro Next Smart Home** scene. Neither brand has a public
 device API, so IFTTT Applets are the bridge.
 
-## How it works
+### How it works
 
 `POST /api/scenes/movie-mode` fires both events with `Promise.allSettled`:
 
@@ -22,7 +62,7 @@ The UI shows a loading state, a success state, and — on a 207 — maps the fai
 event name(s) to brand labels so it names the exact brand(s) that failed rather
 than a generic error.
 
-## Setup
+### Setup
 
 1. **Install & set your key**
 
@@ -49,7 +89,7 @@ than a generic error.
    # open http://localhost:3000 and press Movie Mode
    ```
 
-## Test the webhooks directly
+### Test the webhooks directly
 
 Confirm your Applets are wired **before** trusting the UI button.
 

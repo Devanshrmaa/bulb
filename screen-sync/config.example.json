@@ -1,0 +1,20 @@
+{
+  "bulbs": [
+    {
+      "name": "TV bulb",
+      "id": "PUT_DEVICE_ID_HERE",
+      "key": "PUT_LOCAL_KEY_HERE",
+      "ip": "192.168.1.50",
+      "version": 3.3
+    },
+    {
+      "name": "Second bulb (optional, delete this block if you have one bulb)",
+      "id": "PUT_DEVICE_ID_HERE",
+      "key": "PUT_LOCAL_KEY_HERE",
+      "ip": "Auto",
+      "version": 3.3,
+      "area": "right",
+      "enabled": false
+    }
+  ]
+}

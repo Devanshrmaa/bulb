@@ -1,0 +1,4 @@
+pyinstaller>=6.3
+rumps>=0.4
+pyobjc-framework-WebKit>=10
+pillow>=10.0

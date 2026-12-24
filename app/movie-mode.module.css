@@ -110,3 +110,16 @@
 .failList li {
   margin: 4px 0;
 }
+
+.more {
+  margin: 24px 0 0;
+  font-size: 14px;
+}
+
+.more a {
+  color: var(--muted);
+}
+
+.more a:hover {
+  color: var(--text);
+}
